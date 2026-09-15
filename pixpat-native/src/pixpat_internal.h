@@ -66,8 +66,10 @@ struct FormatCaps {
 // Per-pattern build capabilities. Generator emits s_pattern_caps[]
 // indexed by PatternId. There is no default-pattern fallback: a NULL
 // pattern_name means "kmstest" (see pixpat.h), and any name that is
-// unknown or disabled in this build is an error. Used only when
-// PIXPAT_FEATURE_PATTERN — pixpat_pattern.cpp consumes it.
+// unknown or disabled in this build is an error. pixpat_pattern.cpp
+// gates its dispatch arms on the flag; pixpat.cpp reads it for the
+// pattern enumeration. With the pattern feature off every row is
+// disabled, so the enumeration is empty.
 struct PatternCaps {
 	bool enabled;
 };

@@ -28,7 +28,10 @@ Example:
     >>> pixpat.draw_pattern(buf, "smpte")
 
 Use :func:`supported_formats` to enumerate the format names accepted by
-``Buffer.fmt``, and :func:`is_supported` to test a single format.
+``Buffer.fmt`` and :func:`is_supported` to test a single format. Use
+:func:`supported_patterns` to enumerate the pattern names accepted by
+:func:`draw_pattern` and :func:`is_pattern_supported` to test a single
+pattern.
 
 Using numpy buffers
 -------------------
@@ -76,21 +79,6 @@ from ._native import (
     _lib,
     _PatternOpts,
     _PinnedBuffers,
-)
-
-_VALID_PATTERNS = frozenset(
-    {
-        'kmstest',
-        'smpte',
-        'plain',
-        'checker',
-        'hramp',
-        'vramp',
-        'hbar',
-        'vbar',
-        'dramp',
-        'zoneplate',
-    }
 )
 
 
@@ -194,6 +182,25 @@ def is_supported(fmt: str) -> bool:
     return bool(_lib.pixpat_format_supported(fmt.encode('ascii')))
 
 
+def supported_patterns() -> list[str]:
+    """Return the pattern names accepted by :func:`draw_pattern`.
+
+    The list comes from the loaded library. A build profile that leaves
+    a pattern out leaves it out of this list too.
+    """
+    n = _lib.pixpat_pattern_count()
+    return [_lib.pixpat_pattern_name(i).decode('ascii') for i in range(n)]
+
+
+def is_pattern_supported(pattern: str) -> bool:
+    """Return whether ``pattern`` is a name accepted by :func:`draw_pattern`.
+
+    Equivalent to ``pattern in supported_patterns()`` but cheaper — it
+    does not materialize the full list.
+    """
+    return bool(_lib.pixpat_pattern_supported(pattern.encode('ascii')))
+
+
 def _serialize_pattern_params(
     params: str | Mapping[str, object] | None,
 ) -> bytes | None:
@@ -237,7 +244,9 @@ def draw_pattern(
     Args:
         dst: Destination buffer; all planes must be writable.
         pattern: Name of the pattern to draw. ``None`` selects the default
-            (equivalent to ``"kmstest"``). Recognized values:
+            (equivalent to ``"kmstest"``). A build profile may leave
+            patterns out of the library; :func:`supported_patterns`
+            lists the names the loaded library accepts. The catalog:
 
             * ``"kmstest"`` — color gradients with ramps, in the style of
               the original ``kmstest`` tool. The default.
@@ -308,7 +317,7 @@ def draw_pattern(
     Raises:
         ValueError: ``dst.planes`` exceeds the maximum plane count,
             ``dst.strides`` length does not match ``dst.planes``,
-            ``pattern`` is not one of the recognized names, or a
+            ``pattern`` is not a name the loaded library accepts, or a
             ``params`` mapping value contains a forbidden ``,`` or ``=``.
         TypeError: A plane is read-only (e.g. ``bytes``, a read-only
             ``memoryview``), or ``params`` has an unsupported type.
@@ -326,9 +335,9 @@ def draw_pattern(
     """
     if pattern is None:
         pattern = 'kmstest'
-    elif pattern not in _VALID_PATTERNS:
+    if not is_pattern_supported(pattern):
         raise ValueError(
-            f'unknown pattern {pattern!r}; expected one of {sorted(_VALID_PATTERNS)} or None'
+            f'unknown pattern {pattern!r}; expected one of {supported_patterns()} or None'
         )
     if num_threads < 0:
         raise ValueError(f'num_threads must be >= 0, got {num_threads}')
@@ -484,6 +493,8 @@ __all__ = [
     'Rec',
     'convert',
     'draw_pattern',
+    'is_pattern_supported',
     'is_supported',
     'supported_formats',
+    'supported_patterns',
 ]

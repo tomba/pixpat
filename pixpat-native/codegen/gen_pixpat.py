@@ -142,8 +142,13 @@ def resolve(
         if p not in catalog_names:
             raise SystemExit(f'unknown pattern: {p!r} (known: {sorted(catalog_names)})')
 
-    # An empty pattern list collapses pattern feature to 'off'.
+    # An empty pattern list collapses pattern feature to 'off'. With
+    # the feature off pixpat_pattern.cpp is not compiled. Every
+    # s_pattern_caps[] row is disabled, so the pattern enumeration in
+    # pixpat.cpp reports nothing.
     have_pattern = have_pattern and bool(patterns)
+    if not have_pattern:
+        patterns = []
 
     return {
         'have_pattern': have_pattern,

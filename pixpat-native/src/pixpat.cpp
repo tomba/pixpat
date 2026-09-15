@@ -13,7 +13,9 @@
 // The convert and pattern dispatch (dispatch_convert in
 // pixpat_convert.cpp, dispatch_draw_pattern in pixpat_pattern.cpp) is
 // hand-written and consumes s_format_caps / s_pattern_caps via
-// `if constexpr` on the per-row constexpr fields.
+// `if constexpr` on the per-row constexpr fields. The format and
+// pattern enumeration entry points below read the same tables at run
+// time.
 //
 // s_format_info is built here, once, by re-expanding the catalog
 // X-macro through unpack_for / pack_for / snk_block_h_for /
@@ -66,6 +68,16 @@ static FormatId lookup_format(const char* name) noexcept
 		if (std::strcmp(e.name, name) == 0)
 			return e.id;
 	return FormatId::Unknown;
+}
+
+static PatternId lookup_pattern(const char* name) noexcept
+{
+	if (!name)
+		return PatternId::Unknown;
+	for (const auto& e : s_pattern_table)
+		if (std::strcmp(e.name, name) == 0)
+			return e.id;
+	return PatternId::Unknown;
 }
 
 // Per-source: fill `bh` rows of normalized pixels by calling Src::read.
@@ -138,11 +150,14 @@ static void pack_from_norm(const pixpat_buffer* dst,
 }
 
 // Generated: s_format_caps[] indexed by FormatId, plus s_pattern_caps[]
-// (used only by pixpat_pattern.cpp; harmless here).
+// indexed by PatternId (read by the pattern enumeration here and by the
+// dispatch in pixpat_pattern.cpp).
 #include "pixpat_caps.inc"
 
 static_assert(sizeof(s_format_caps) / sizeof(s_format_caps[0]) == s_format_catalog_count,
               "s_format_caps must cover the full catalog");
+static_assert(sizeof(s_pattern_caps) / sizeof(s_pattern_caps[0]) == s_pattern_catalog_count,
+              "s_pattern_caps must cover the full catalog");
 
 // `if constexpr` keeps disabled-direction function-template bodies
 // uninstantiated. Taking `&unpack_to_norm<Src>` / `&pack_from_norm<Snk>`
@@ -378,6 +393,35 @@ PIXPAT_API const char* pixpat_format_name(size_t idx)
 			continue;
 		if (n++ == idx)
 			return pixpat::s_format_table[i].name;
+	}
+	return nullptr;
+}
+
+PIXPAT_API int pixpat_pattern_supported(const char* pattern)
+{
+	auto id = pixpat::lookup_pattern(pattern);
+	if (id == pixpat::PatternId::Unknown)
+		return 0;
+	return pixpat::s_pattern_caps[size_t(id)].enabled ? 1 : 0;
+}
+
+PIXPAT_API size_t pixpat_pattern_count(void)
+{
+	size_t n = 0;
+	for (const auto& c : pixpat::s_pattern_caps)
+		if (c.enabled)
+			++n;
+	return n;
+}
+
+PIXPAT_API const char* pixpat_pattern_name(size_t idx)
+{
+	size_t n = 0;
+	for (size_t i = 0; i < pixpat::s_pattern_catalog_count; ++i) {
+		if (!pixpat::s_pattern_caps[i].enabled)
+			continue;
+		if (n++ == idx)
+			return pixpat::s_pattern_table[i].name;
 	}
 	return nullptr;
 }

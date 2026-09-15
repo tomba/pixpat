@@ -21,6 +21,30 @@ def test_is_supported():
     assert not pixpat.is_supported('NOT_A_REAL_FORMAT')
 
 
+def test_supported_patterns():
+    patterns = pixpat.supported_patterns()
+    assert isinstance(patterns, list)
+    assert all(isinstance(p, str) for p in patterns)
+    # The default profile enables the whole catalog, in catalog order.
+    assert patterns[:2] == ['kmstest', 'smpte']
+    assert len(patterns) == len(set(patterns))
+
+
+def test_is_pattern_supported():
+    assert pixpat.is_pattern_supported('kmstest')
+    assert pixpat.is_pattern_supported('smpte')
+    assert not pixpat.is_pattern_supported('NOT_A_REAL_PATTERN')
+
+
+def test_every_supported_pattern_draws():
+    data = bytearray(64 * 32 * 4)
+    buf = pixpat.Buffer([data], 'XRGB8888', 64, 32, [64 * 4])
+    # Unknown keys are ignored, so one mapping satisfies every
+    # pattern's required keys.
+    for name in pixpat.supported_patterns():
+        pixpat.draw_pattern(buf, name, params={'color': 'ff0000', 'pos': 0})
+
+
 def test_draw_pattern_xrgb8888():
     w, h = 64, 32
     stride = w * 4

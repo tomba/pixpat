@@ -32,6 +32,14 @@ int main()
 	CHECK(pixpat_format_supported("XRGB8888") == 1);
 	CHECK(pixpat_format_supported("NOT_A_REAL_FORMAT") == 0);
 
+	// Pattern introspection.
+	CHECK(pixpat_pattern_count() > 0);
+	CHECK(pixpat_pattern_name(0) != nullptr);
+	CHECK(pixpat_pattern_name(pixpat_pattern_count()) == nullptr);
+	CHECK(pixpat_pattern_supported("smpte") == 1);
+	CHECK(pixpat_pattern_supported("NOT_A_REAL_PATTERN") == 0);
+	CHECK(pixpat_pattern_supported(nullptr) == 0);
+
 	// Draw a pattern into an RGB buffer.
 	const uint32_t w = 64, h = 32;
 	std::vector<uint8_t> rgb(w * h * 4, 0);

@@ -22,6 +22,11 @@ extern "C" {
  * to enumerate the names accepted by pixpat_buffer::format, and
  * pixpat_format_supported() to test a single name.
  *
+ * Pattern names are lowercase identifiers ("kmstest", "smpte", ...).
+ * Use pixpat_pattern_count() / pixpat_pattern_name() to enumerate the
+ * names accepted by pixpat_draw_pattern(), and
+ * pixpat_pattern_supported() to test a single name.
+ *
  * All functions are thread-safe in the sense that independent calls on
  * disjoint buffers may run concurrently from different threads. Pixpat
  * does not spawn threads internally.
@@ -138,7 +143,10 @@ typedef struct {
  *
  * `pattern` selects the pattern to draw (NUL-terminated ASCII). NULL
  * selects the default ("kmstest"); any other unrecognized name returns
- * -1. Recognized values:
+ * -1. A build profile may leave patterns out of the library, and a
+ * name left out is unrecognized. pixpat_pattern_count() /
+ * pixpat_pattern_name() enumerate the names this build accepts. The
+ * catalog:
  *   "kmstest"  - default test pattern (color gradients with ramps),
  *                originally from kmstest.
  *   "smpte"    - SMPTE RP 219-1 color bars. Pixel values are spec-
@@ -258,6 +266,29 @@ size_t pixpat_format_count(void);
  * valid for the lifetime of the process; the caller must not free it.
  */
 const char* pixpat_format_name(size_t idx);
+
+/*
+ * Return non-zero if `pattern` is a pattern name accepted by
+ * pixpat_draw_pattern() in this build, zero otherwise. Passing NULL
+ * returns zero, although pixpat_draw_pattern() takes NULL as the
+ * default pattern.
+ */
+int pixpat_pattern_supported(const char* pattern);
+
+/*
+ * Return the number of pattern names accepted by this build of the
+ * library. Use with pixpat_pattern_name() to enumerate the patterns.
+ */
+size_t pixpat_pattern_count(void);
+
+/*
+ * Return the name of the pattern at index `idx`, or NULL if `idx` is
+ * out of range (>= pixpat_pattern_count()).
+ *
+ * The returned pointer references storage owned by the library and is
+ * valid for the lifetime of the process; the caller must not free it.
+ */
+const char* pixpat_pattern_name(size_t idx);
 
 #ifdef __cplusplus
 }
