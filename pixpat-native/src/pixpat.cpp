@@ -203,11 +203,12 @@ const FormatInfo s_format_info[] = {
 static_assert(sizeof(s_format_info) / sizeof(s_format_info[0]) == s_format_catalog_count,
               "s_format_info must cover the full catalog");
 
-// validate_* / parse_spec are only reached from inside the entry points'
-// `if constexpr (kFeatureXxx)` true branches. With a feature disabled,
-// its caller's branch is discarded and the helper becomes unreferenced;
-// require_readable is convert-only. [[maybe_unused]] keeps
-// -Wunused-function (and clang's -Wunneeded-internal-declaration) quiet.
+// validate_* / buffer_spec are only reached from inside the entry
+// points' `if constexpr (kFeatureXxx)` true branches. With a feature
+// disabled, its caller's branch is discarded and the helper becomes
+// unreferenced; require_readable is convert-only. [[maybe_unused]]
+// keeps -Wunused-function (and clang's
+// -Wunneeded-internal-declaration) quiet.
 [[maybe_unused]] static void validate_buffer(const pixpat_buffer* b)
 {
 	if (!b)
@@ -243,20 +244,41 @@ static_assert(sizeof(s_format_info) / sizeof(s_format_info[0]) == s_format_catal
 	return n > 0 ? static_cast<unsigned>(n) : default_thread_count();
 }
 
-// Map the C-side pixpat_rec / pixpat_range enums (defined in
-// pixpat.h with explicit values 0/1/2 for rec, 0/1 for range) onto
-// the internal pixpat::Rec / pixpat::Range. Out-of-range values fall
-// back to BT.601 / Limited — matching the zero-initialised opts
-// struct and kDefaultColorSpec.
-[[maybe_unused]] static ColorSpec parse_spec(int rec_in, int range_in) noexcept
+// Validate a buffer's color fields and map them onto the internal
+// ColorSpec. For a YUV buffer DEFAULT resolves to BT.601 / Limited.
+// An RGB or raw buffer has no matrix, and pixpat models it in full
+// range only: rec is accepted and dropped, limited range is rejected,
+// and the result is kDefaultColorSpec. That result is a placeholder;
+// the color math of a conversion comes from the YUV side.
+[[maybe_unused]] static ColorSpec buffer_spec(const pixpat_buffer* b, ColorKind kind)
 {
+	if (b->primaries != PIXPAT_PRIMARIES_DEFAULT)
+		throw invalid_argument("unsupported primaries");
+	if (b->xfer != PIXPAT_XFER_DEFAULT)
+		throw invalid_argument("unsupported transfer function");
+
 	Rec rec;
-	switch (rec_in) {
+	switch (b->rec) {
+	case PIXPAT_REC_DEFAULT:
+	case PIXPAT_REC_BT601:  rec = Rec::BT601;  break;
 	case PIXPAT_REC_BT709:  rec = Rec::BT709;  break;
 	case PIXPAT_REC_BT2020: rec = Rec::BT2020; break;
-	default:                rec = Rec::BT601;  break;
+	default:                throw invalid_argument("unknown rec");
 	}
-	Range range = (range_in == PIXPAT_RANGE_FULL) ? Range::Full : Range::Limited;
+
+	Range range;
+	switch (b->range) {
+	case PIXPAT_RANGE_DEFAULT: range = Range::Limited; break;
+	case PIXPAT_RANGE_LIMITED: range = Range::Limited; break;
+	case PIXPAT_RANGE_FULL:    range = Range::Full;    break;
+	default:                   throw invalid_argument("unknown range");
+	}
+
+	if (kind == ColorKind::RGB) {
+		if (b->range == PIXPAT_RANGE_LIMITED)
+			throw invalid_argument("limited-range RGB is not supported");
+		return kDefaultColorSpec;
+	}
 	return ColorSpec{ rec, range };
 }
 
@@ -286,9 +308,7 @@ PIXPAT_API int pixpat_draw_pattern(const pixpat_buffer* dst,
 			const unsigned n_threads = opts
 			        ? pixpat::validate_thread_count(opts->num_threads)
 			        : pixpat::default_thread_count();
-			const pixpat::ColorSpec spec = opts
-			        ? pixpat::parse_spec(opts->rec, opts->range)
-			        : pixpat::kDefaultColorSpec;
+			const pixpat::ColorSpec spec = pixpat::buffer_spec(dst, di.kind);
 			const pixpat::Params params(opts ? opts->params : nullptr);
 			if (!params.ok())
 				throw pixpat::invalid_argument("malformed opts->params");
@@ -346,9 +366,19 @@ PIXPAT_API int pixpat_convert(const pixpat_buffer* dst,
 			const unsigned n_threads = opts
 			        ? pixpat::validate_thread_count(opts->num_threads)
 			        : pixpat::default_thread_count();
-			const pixpat::ColorSpec spec = opts
-			        ? pixpat::parse_spec(opts->rec, opts->range)
-			        : pixpat::kDefaultColorSpec;
+			// The YUV side carries the color math. Two YUV buffers
+			// are a repack, which needs one spec for both.
+			const pixpat::ColorSpec src_spec =
+				pixpat::buffer_spec(src, si.kind);
+			const pixpat::ColorSpec dst_spec =
+				pixpat::buffer_spec(dst, di.kind);
+			if (si.kind == pixpat::ColorKind::YUV &&
+			    di.kind == pixpat::ColorKind::YUV &&
+			    src_spec != dst_spec)
+				throw pixpat::invalid_argument(
+					      "src and dst YUV specs differ");
+			const pixpat::ColorSpec spec =
+				si.kind == pixpat::ColorKind::YUV ? src_spec : dst_spec;
 
 			pixpat::run_stripes(src->height, vs, n_threads,
 			                    [&](size_t y0, size_t y1) {

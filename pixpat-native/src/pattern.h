@@ -108,11 +108,10 @@ struct Kmstest {
 };
 
 // SMPTE RP 219-1:2014 color bar pattern. Emits YUV directly with
-// pixel values defined by the spec in BT.709 / Limited range. Pass
-// `rec=BT709, range=Limited` for spec-correct output; other ColorSpec
-// settings produce visibly-wrong colors when the sink crosses to RGB
-// (the matrix the caller picked is applied to BT.709-encoded values).
-// Callers are trusted — pixpat does not override the spec for them.
+// pixel values defined by the spec in BT.709 / Limited range. A YUV
+// sink stores them as they are. An RGB sink decodes them with the
+// call's ColorSpec, which is BT.601 / Limited, so the colors come out
+// visibly wrong.
 struct Smpte {
 	using Pixel = YUV16;
 

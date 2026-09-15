@@ -40,13 +40,15 @@ class _Buffer(ctypes.Structure):
         ('num_planes', ctypes.c_uint32),
         ('planes', ctypes.c_void_p * _PIXPAT_MAX_PLANES),
         ('strides', ctypes.c_uint32 * _PIXPAT_MAX_PLANES),
+        ('primaries', ctypes.c_int),
+        ('xfer', ctypes.c_int),
+        ('rec', ctypes.c_int),
+        ('range', ctypes.c_int),
     ]
 
 
 class _PatternOpts(ctypes.Structure):
     _fields_ = [
-        ('rec', ctypes.c_int),
-        ('range', ctypes.c_int),
         ('num_threads', ctypes.c_int),
         ('params', ctypes.c_char_p),
     ]
@@ -54,8 +56,6 @@ class _PatternOpts(ctypes.Structure):
 
 class _ConvertOpts(ctypes.Structure):
     _fields_ = [
-        ('rec', ctypes.c_int),
-        ('range', ctypes.c_int),
         ('num_threads', ctypes.c_int),
     ]
 
@@ -169,6 +169,8 @@ def _fill_buffer(
     width: int,
     height: int,
     strides: Sequence[int],
+    rec: int,
+    color_range: int,
     *,
     writable: bool,
     role: str = '',
@@ -178,6 +180,9 @@ def _fill_buffer(
     ``writable`` selects whether each plane must be writable: True for
     destination buffers (the C library writes into them), False for
     source buffers (the C library only reads).
+
+    ``primaries`` and ``xfer`` stay at their default. pixpat accepts no
+    other value, and the Python API does not expose them.
     """
     label = f'{role} ' if role else ''
     if len(planes) > _PIXPAT_MAX_PLANES:
@@ -202,6 +207,8 @@ def _fill_buffer(
     buf.num_planes = len(planes)
     buf.planes = plane_ptrs
     buf.strides = stride_arr
+    buf.rec = rec
+    buf.range = color_range
 
 
 __all__ = [

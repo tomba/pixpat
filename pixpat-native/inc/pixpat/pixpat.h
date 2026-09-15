@@ -16,6 +16,11 @@ extern "C" {
  * and stride for the chosen format; pixpat does not own or allocate any
  * pixel memory itself.
  *
+ * Every pixpat_buffer states the color spec of the data it holds:
+ * primaries, transfer function, YCbCr matrix and quantization range.
+ * pixpat decodes a source with the source's spec and encodes a
+ * destination with the destination's spec.
+ *
  * Format names follow the convention used by kms++ and pixutils
  * (e.g. "XRGB8888", "NV12", "YUYV") — not the DRM/V4L2 four-character
  * codes ("XR24", etc.). Use pixpat_format_count() / pixpat_format_name()
@@ -36,7 +41,78 @@ extern "C" {
 #define PIXPAT_MAX_PLANES 4
 
 /*
+ * Color primaries. Only PIXPAT_PRIMARIES_DEFAULT is accepted; any other
+ * value makes the call fail. The field exists so that a gamut
+ * conversion can be added later without an ABI change.
+ *
+ *   PIXPAT_PRIMARIES_DEFAULT - the primaries of the data as it is.
+ *                              pixpat does not convert primaries.
+ */
+typedef enum {
+	PIXPAT_PRIMARIES_DEFAULT = 0,
+} pixpat_primaries;
+
+/*
+ * Transfer function. Only PIXPAT_XFER_DEFAULT is accepted; any other
+ * value makes the call fail. The field exists for the same reason as
+ * pixpat_primaries.
+ *
+ *   PIXPAT_XFER_DEFAULT - the transfer function of the data as it is.
+ */
+typedef enum {
+	PIXPAT_XFER_DEFAULT = 0,
+} pixpat_xfer;
+
+/*
+ * YCbCr color encoding standard.
+ *
+ * Selects the matrix used to convert between RGB and YUV. The field is
+ * read from YUV-format buffers only. An RGB or raw buffer has no
+ * matrix, and the field is ignored for it.
+ *
+ *   PIXPAT_REC_DEFAULT - the format's natural matrix, BT.601 for a
+ *                        YUV format.
+ *   PIXPAT_REC_BT601   - ITU-R BT.601 (standard definition).
+ *   PIXPAT_REC_BT709   - ITU-R BT.709 (HD).
+ *   PIXPAT_REC_BT2020  - ITU-R BT.2020 (UHD / HDR, non-constant
+ *                        luminance).
+ */
+typedef enum {
+	PIXPAT_REC_DEFAULT = 0,
+	PIXPAT_REC_BT601 = 1,
+	PIXPAT_REC_BT709 = 2,
+	PIXPAT_REC_BT2020 = 3,
+} pixpat_rec;
+
+/*
+ * Quantization range of the components.
+ *
+ *   PIXPAT_RANGE_DEFAULT - the format's natural range: limited for a
+ *                          YUV format, full for an RGB or raw one.
+ *   PIXPAT_RANGE_LIMITED - "TV" / studio range: Y in [16, 235], C in
+ *                          [16, 240] (scaled to bit depth). What most
+ *                          video pipelines expect. pixpat models RGB
+ *                          and raw buffers in full range only, so this
+ *                          value is rejected for them.
+ *   PIXPAT_RANGE_FULL    - "PC" / full range: every component uses the
+ *                          full code range (e.g. [0, 255] for 8-bit).
+ */
+typedef enum {
+	PIXPAT_RANGE_DEFAULT = 0,
+	PIXPAT_RANGE_LIMITED = 1,
+	PIXPAT_RANGE_FULL = 2,
+} pixpat_range;
+
+/*
  * Description of a pixel buffer passed to or from the library.
+ *
+ * The four color fields describe the data the buffer holds. pixpat
+ * decodes a source according to the source's fields and encodes a
+ * destination according to the destination's fields. Each field has a
+ * DEFAULT value of zero that means the format's natural spec, so a
+ * zero-initialised buffer is valid. The format's color kind decides
+ * which fields have a meaning. The grayscale (Y-only) formats count as
+ * YUV; R8 and the Bayer formats count as RGB.
  *
  *   format     - Pixel-format name (NUL-terminated ASCII), e.g.
  *                "XRGB8888", "NV12", "YUYV". Must be a name accepted by
@@ -63,6 +139,14 @@ extern "C" {
  *                minimum row size are allowed — useful for hardware
  *                that requires aligned rows. Entries beyond num_planes
  *                are ignored.
+ *   primaries  - Color primaries of the data. Only
+ *                PIXPAT_PRIMARIES_DEFAULT is accepted.
+ *   xfer       - Transfer function of the data. Only PIXPAT_XFER_DEFAULT
+ *                is accepted.
+ *   rec        - YCbCr matrix of the data. Ignored for an RGB or raw
+ *                format; any valid value is accepted there.
+ *   range      - Quantization range of the data. PIXPAT_RANGE_LIMITED
+ *                is rejected for an RGB or raw format.
  */
 typedef struct {
 	const char* format;
@@ -71,48 +155,15 @@ typedef struct {
 	uint32_t num_planes;
 	void* planes[PIXPAT_MAX_PLANES];
 	uint32_t strides[PIXPAT_MAX_PLANES];
+	pixpat_primaries primaries;
+	pixpat_xfer xfer;
+	pixpat_rec rec;
+	pixpat_range range;
 } pixpat_buffer;
-
-/*
- * YCbCr color encoding standard.
- *
- * Selects the matrix used to convert between RGB and YUV. Has no effect
- * when the operation does not cross the RGB/YUV boundary (e.g. drawing
- * into an RGB or raw format, or converting between two formats of the
- * same color kind).
- *
- *   PIXPAT_REC_BT601   - ITU-R BT.601 (standard definition).
- *   PIXPAT_REC_BT709   - ITU-R BT.709 (HD).
- *   PIXPAT_REC_BT2020  - ITU-R BT.2020 (UHD / HDR, non-constant
- *                        luminance).
- */
-typedef enum {
-	PIXPAT_REC_BT601 = 0,
-	PIXPAT_REC_BT709 = 1,
-	PIXPAT_REC_BT2020 = 2,
-} pixpat_rec;
-
-/*
- * Quantization range for YUV components.
- *
- *   PIXPAT_RANGE_LIMITED - "TV" / studio range: Y in [16, 235], C in
- *                          [16, 240] (scaled to bit depth). What most
- *                          video pipelines expect.
- *   PIXPAT_RANGE_FULL    - "PC" / full range: every component uses the
- *                          full code range (e.g. [0, 255] for 8-bit).
- */
-typedef enum {
-	PIXPAT_RANGE_LIMITED = 0,
-	PIXPAT_RANGE_FULL = 1,
-} pixpat_range;
 
 /*
  * Optional settings for pixpat_draw_pattern().
  *
- *   rec      - YCbCr matrix used when drawing into a YUV format.
- *              Ignored for RGB / raw formats.
- *   range    - Quantization range used when drawing into a YUV format.
- *              Ignored for RGB / raw formats.
  *   num_threads - Worker-thread count. Zero selects a sensible default
  *              (one per online CPU, capped to a sane maximum); one runs
  *              single-threaded with no thread-spawn overhead; N > 1 uses
@@ -128,8 +179,6 @@ typedef enum {
  *              -1. Per-pattern keys are documented per pattern.
  */
 typedef struct {
-	pixpat_rec rec;
-	pixpat_range range;
 	int num_threads;
 	const char* params;
 } pixpat_pattern_opts;
@@ -139,7 +188,12 @@ typedef struct {
  *
  * `dst` must be non-NULL; `dst->format` must name a supported format,
  * and `dst->width` / `dst->height` / strides must satisfy the format's
- * constraints (see pixpat_buffer).
+ * constraints (see pixpat_buffer). The pattern is encoded to the
+ * destination's color spec: a YUV destination receives the colors
+ * encoded with its rec and range, an RGB or raw destination receives
+ * full-range RGB. An RGB or raw destination carries no matrix, so a
+ * pattern that is defined in YUV ("smpte" below) is decoded as BT.601
+ * / Limited for it.
  *
  * `pattern` selects the pattern to draw (NUL-terminated ASCII). NULL
  * selects the default ("kmstest"); any other unrecognized name returns
@@ -150,11 +204,10 @@ typedef struct {
  *   "kmstest"  - default test pattern (color gradients with ramps),
  *                originally from kmstest.
  *   "smpte"    - SMPTE RP 219-1 color bars. Pixel values are spec-
- *                defined in BT.709 / Limited; pass rec=BT709,
- *                range=Limited for spec-correct output. Other settings
- *                are accepted and produce visibly-wrong colors when
- *                drawing into RGB sinks (the caller's matrix is applied
- *                to BT.709-encoded values). Callers are trusted.
+ *                defined in BT.709 / Limited. A YUV destination gets
+ *                them as they are, whatever its rec and range say. An
+ *                RGB destination gets them decoded as BT.601 /
+ *                Limited, which makes the colors visibly wrong.
  *   "plain"    - solid color fill from opts->params. Reads "color=<hex>"
  *                (hex, case-insensitive, optional "0x" prefix). The
  *                number of hex digits selects the layout:
@@ -193,14 +246,13 @@ typedef struct {
  *                edge. Useful for spotting scaling/aliasing artifacts.
  *
  * `opts` may be NULL: equivalent to passing a zero-initialised
- * pixpat_pattern_opts. That is BT.601 / limited-range color math, the
- * auto thread count (one worker per online CPU, capped), and no
- * pattern parameters.
+ * pixpat_pattern_opts. That is the auto thread count (one worker per
+ * online CPU, capped) and no pattern parameters.
  *
  * Returns 0 on success, -1 on failure — typically a NULL `dst`, an
- * unknown format name, or zero-sized dimensions. Strides and plane
- * sizes are not validated against the buffers; an undersized plane
- * leads to undefined behavior.
+ * unknown format name, zero-sized dimensions, or a color spec that is
+ * not valid for `dst`. Strides and plane sizes are not validated
+ * against the buffers; an undersized plane leads to undefined behavior.
  */
 int pixpat_draw_pattern(const pixpat_buffer* dst,
                         const char* pattern,
@@ -209,12 +261,6 @@ int pixpat_draw_pattern(const pixpat_buffer* dst,
 /*
  * Options for pixpat_convert().
  *
- *   rec      - YCbCr matrix used when the conversion crosses the
- *              RGB/YUV boundary. Ignored when src and dst share the
- *              same color kind.
- *   range    - Quantization range used when the conversion crosses the
- *              RGB/YUV boundary. Ignored when src and dst share the
- *              same color kind.
  *   num_threads - Worker-thread count. Zero selects a sensible default
  *              (one per online CPU, capped to a sane maximum); one runs
  *              single-threaded with no thread-spawn overhead; N > 1 uses
@@ -222,8 +268,6 @@ int pixpat_draw_pattern(const pixpat_buffer* dst,
  *              is bit-identical regardless of the chosen count.
  */
 typedef struct {
-	pixpat_rec rec;
-	pixpat_range range;
 	int num_threads;
 } pixpat_convert_opts;
 
@@ -231,16 +275,22 @@ typedef struct {
  * Convert pixel data from src into dst. Both buffers must have matching
  * width and height.
  *
- * Cross-color-kind conversions (RGB <-> YUV) use opts->rec/range for
- * the color-space math; same-color-kind conversions ignore both fields.
+ * Cross-color-kind conversions (RGB <-> YUV) take the color math from
+ * the YUV buffer's spec, the source's or the destination's. RGB to RGB
+ * needs no color math. YUV to YUV repacks the samples, so both buffers
+ * must carry the same spec; converting between two YUV buffers whose
+ * rec or range differ is not supported and fails.
  *
  * Bayer sources are decoded with a 3x3 bilinear demosaic.
  *
  * `opts` may be NULL: equivalent to passing a zero-initialised
- * pixpat_convert_opts. That is BT.601 / limited-range color math and
- * the auto thread count (one worker per online CPU, capped).
+ * pixpat_convert_opts. That is the auto thread count (one worker per
+ * online CPU, capped).
  *
- * Returns 0 on success, -1 on failure.
+ * Returns 0 on success, -1 on failure — typically a NULL buffer, an
+ * unknown format name, dimensions that differ between the two buffers,
+ * two YUV buffers whose specs differ, or a color spec that is not valid
+ * for one of the buffers.
  */
 int pixpat_convert(const pixpat_buffer* dst,
                    const pixpat_buffer* src,

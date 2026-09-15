@@ -52,11 +52,28 @@ int main()
 	fb.strides[0] = w * 4;
 
 	pixpat_pattern_opts pat{};
-	pat.rec = PIXPAT_REC_BT709;
-	pat.range = PIXPAT_RANGE_LIMITED;
 	CHECK(pixpat_draw_pattern(&fb, "smpte", &pat) == 0);
 	// Cover the NULL-opts path.
 	CHECK(pixpat_draw_pattern(&fb, nullptr, nullptr) == 0);
+	// Limited range is rejected for an RGB buffer.
+	fb.range = PIXPAT_RANGE_LIMITED;
+	CHECK(pixpat_draw_pattern(&fb, "smpte", &pat) == -1);
+	fb.range = PIXPAT_RANGE_DEFAULT;
+
+	// Draw into a YUV buffer that names its color spec.
+	std::vector<uint8_t> y(w * h, 0), uv(w * h / 2, 0);
+	pixpat_buffer nv12{};
+	nv12.format = "NV12";
+	nv12.width = w;
+	nv12.height = h;
+	nv12.num_planes = 2;
+	nv12.planes[0] = y.data();
+	nv12.planes[1] = uv.data();
+	nv12.strides[0] = w;
+	nv12.strides[1] = w;
+	nv12.rec = PIXPAT_REC_BT709;
+	nv12.range = PIXPAT_RANGE_LIMITED;
+	CHECK(pixpat_draw_pattern(&nv12, "smpte", &pat) == 0);
 
 	// Plain pattern: hex color via opts->params. BGR888-style byte
 	// order means the first pixel of XRGB8888 stores B at byte 0,

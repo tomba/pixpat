@@ -40,9 +40,10 @@ generation**, with a C API and Python bindings.
   fill, R/G/B/gray ramps, checkerboard, color-bar overlays, zone
   plate. All take a single per-pattern parameter string.
 - **Format conversion** between packed / semiplanar / planar YUV,
-  RGB, raw Bayer, and grayscale. Cross-color-kind conversions
-  (RGB ↔ YUV) honor BT.601 / BT.709 / BT.2020 matrices and
-  limited / full quantization range.
+  RGB, raw Bayer, and grayscale. Each buffer states the color spec of
+  its data: the BT.601 / BT.709 / BT.2020 matrix and the limited / full
+  quantization range. Cross-color-kind conversions (RGB ↔ YUV) honor
+  it. See [Color spec](#color-spec).
 - **Caller-owned pixel memory.** Callers pass plane pointers and
   strides; pixpat never allocates pixel buffers. The only internal
   allocation is a small per-thread normalized line buffer reused
@@ -111,12 +112,36 @@ pixpat_buffer buf = {
     .strides    = { 1920 * 4 },
 };
 
-pixpat_draw_pattern(&buf, "smpte", NULL);  /* NULL opts → BT.601 / limited / auto threads */
+pixpat_draw_pattern(&buf, "smpte", NULL);  /* NULL opts → auto thread count */
+```
+
+A buffer also states the color spec of its samples. The fields default
+to the format's natural spec. An NV12 buffer that holds BT.709
+limited-range samples states that, and the SMPTE bars, which are
+defined in BT.709 / Limited, are written into it unchanged:
+
+```c
+uint8_t y_plane[1920 * 1080];
+uint8_t uv_plane[1920 * 1080 / 2];
+
+pixpat_buffer nv12 = {
+    .format     = "NV12",
+    .width      = 1920,
+    .height     = 1080,
+    .num_planes = 2,
+    .planes     = { y_plane, uv_plane },
+    .strides    = { 1920, 1920 },
+    .rec        = PIXPAT_REC_BT709,
+    .range      = PIXPAT_RANGE_LIMITED,
+};
+
+pixpat_draw_pattern(&nv12, "smpte", NULL);
 ```
 
 A `pixpat_convert(dst, src, opts)` call has the same shape: two
 `pixpat_buffer`s plus a small options struct (also nullable). See the
-public header at `pixpat-native/inc/pixpat/pixpat.h`.
+public header at `pixpat-native/inc/pixpat/pixpat.h`, and
+[Color spec](#color-spec) for what the color fields mean.
 
 ### Python
 
@@ -128,6 +153,15 @@ data = bytearray(w * h * 4)
 buf = pixpat.Buffer(planes=[data], fmt='XRGB8888', width=w, height=h, strides=[w * 4])
 
 pixpat.draw_pattern(buf, 'smpte')
+```
+
+`Buffer` carries the color spec too, as `rec` and `color_range`:
+
+```python
+y, uv = bytearray(w * h), bytearray(w * h // 2)
+nv12 = pixpat.Buffer([y, uv], 'NV12', w, h, [w, w], pixpat.Rec.BT709, pixpat.Range.LIMITED)
+
+pixpat.draw_pattern(nv12, 'smpte')
 ```
 
 The Python `Buffer` accepts anything that supports the buffer protocol
@@ -298,9 +332,10 @@ Source  →  ColorXfm  →  Sink
 - A **source** unpacks caller-memory pixels into a **normalized
   pixel** — `RGB16` or `YUV16`, four `uint16_t` components.
 - A **ColorXfm** maps one normalized pixel type to another: identity
-  for same-color-kind conversions, the selected matrix/range for
-  cross-color-kind ones. Template-specialized, so the identity case
-  vanishes at compile time.
+  for same-color-kind conversions; for cross-color-kind ones the
+  matrix and range of the YUV buffer's color spec, whether that buffer
+  is the source or the destination. Template-specialized, so the
+  identity case vanishes at compile time.
 - A **sink** packs normalized pixels into destination memory.
 
 Each sink declares a `block_h × block_w` block matching its chroma
@@ -324,6 +359,31 @@ The normalized pixel type does double duty:
 Whether a particular conversion runs on the hot or cold path is
 decided by the dispatch tier described in [Two-tier
 dispatch](#two-tier-dispatch).
+
+#### Color spec
+
+A buffer carries four color fields: `primaries`, `xfer`, `rec` (the
+BT.601 / BT.709 / BT.2020 matrix) and `range` (limited or full). They
+describe the data the buffer holds. pixpat decodes a source according
+to the source's fields and encodes a destination according to the
+destination's fields. `DEFAULT` means the format's natural spec:
+BT.601 and limited range for a YUV-kind format, full range for an
+RGB-kind format. The Y-only formats are YUV-kind; `R8` and the Bayer
+formats are RGB-kind. An RGB-kind buffer has no matrix, so its `rec`
+is ignored. pixpat models RGB-kind buffers in full range only, so
+limited range on such a buffer fails the call.
+
+The two color kinds decide what a conversion does with the two specs:
+
+- **Cross-color-kind** (RGB ↔ YUV) — the color math uses the spec of
+  the YUV side, whether that is the source or the destination.
+- **RGB to RGB** — no color math.
+- **YUV to YUV, equal specs** — a repack of the samples.
+- **YUV to YUV, different specs** — not supported; the call fails.
+
+`primaries` and `xfer` accept only `DEFAULT`. The fields exist so
+that a gamut or transfer-function conversion can be added without an
+ABI change.
 
 ### Layout descriptor
 
@@ -382,9 +442,9 @@ A pattern may have both an RGB-native and a YUV-native variant, as
 the color pass then has nothing to convert.
 
 The SMPTE pattern's pixel values are spec-defined in BT.709 /
-Limited. Other rec/range settings are accepted but produce
-visibly-wrong colors — pixpat does not silently override the caller's
-color spec.
+Limited. A YUV destination stores them as they are, whatever its own
+rec and range say; an RGB destination decodes them as BT.601 /
+Limited, which makes the colors visibly wrong.
 
 `pixpat_pattern_opts::params` is parsed once at the C entry point
 into a `Params` instance, then handed to the pattern constructor;

@@ -362,6 +362,94 @@ def test_convert_dimension_mismatch_raises():
         )
 
 
+def _xrgb_to_nv12(rec=pixpat.Rec.DEFAULT, color_range=pixpat.Range.DEFAULT, src_rec=None):
+    """The smpte pattern drawn into XRGB8888 and converted to NV12.
+    Returns the NV12 planes. The color spec is set on the buffers."""
+    w, h = 64, 32
+    src_data = bytearray(w * h * 4)
+    pixpat.draw_pattern(pixpat.Buffer([src_data], 'XRGB8888', w, h, [w * 4]), 'smpte')
+    src = pixpat.Buffer([src_data], 'XRGB8888', w, h, [w * 4])
+    if src_rec is not None:
+        src.rec = src_rec
+    y = bytearray(w * h)
+    uv = bytearray(w * (h // 2))
+    dst = pixpat.Buffer([y, uv], 'NV12', w, h, [w, w], rec, color_range)
+    pixpat.convert(dst, src)
+    return bytes(y), bytes(uv)
+
+
+def test_buffer_color_spec_defaults():
+    buf = pixpat.Buffer([bytearray(64 * 32 * 4)], 'XRGB8888', 64, 32, [64 * 4])
+    assert buf.rec is pixpat.Rec.DEFAULT
+    assert buf.color_range is pixpat.Range.DEFAULT
+
+
+def test_convert_default_spec_is_bt601_limited():
+    """A zero-initialised buffer means the format's natural spec."""
+    assert _xrgb_to_nv12() == _xrgb_to_nv12(pixpat.Rec.BT601, pixpat.Range.LIMITED)
+
+
+def test_convert_spec_reaches_the_color_math():
+    assert _xrgb_to_nv12(pixpat.Rec.BT709) != _xrgb_to_nv12()
+    assert _xrgb_to_nv12(color_range=pixpat.Range.FULL) != _xrgb_to_nv12()
+
+
+def test_convert_rec_on_rgb_buffer_ignored():
+    """An RGB buffer has no matrix, so its rec is ignored."""
+    assert _xrgb_to_nv12(src_rec=pixpat.Rec.BT2020) == _xrgb_to_nv12()
+
+
+def test_convert_limited_range_rgb_raises():
+    """pixpat models RGB in full range only."""
+    w, h = 64, 32
+    src = pixpat.Buffer(
+        [bytearray(w * h * 4)], 'XRGB8888', w, h, [w * 4], color_range=pixpat.Range.LIMITED
+    )
+    dst = pixpat.Buffer([bytearray(w * h), bytearray(w * (h // 2))], 'NV12', w, h, [w, w])
+    with pytest.raises(pixpat.PixpatError):
+        pixpat.convert(dst, src)
+
+
+def test_draw_pattern_limited_range_rgb_raises():
+    w, h = 64, 32
+    dst = pixpat.Buffer(
+        [bytearray(w * h * 4)], 'XRGB8888', w, h, [w * 4], color_range=pixpat.Range.LIMITED
+    )
+    with pytest.raises(pixpat.PixpatError):
+        pixpat.draw_pattern(dst, 'smpte')
+
+
+def test_convert_yuv_to_yuv_differing_specs_raises():
+    """A YUV to YUV conversion repacks the samples, so both sides must
+    agree on the spec."""
+    w, h = 64, 32
+    src = pixpat.Buffer(
+        [bytearray(w * h), bytearray(w * (h // 2))],
+        'NV12',
+        w,
+        h,
+        [w, w],
+        pixpat.Rec.BT709,
+        pixpat.Range.LIMITED,
+    )
+    dst = pixpat.Buffer(
+        [bytearray(w * h * 2)], 'YUYV', w, h, [w * 2], pixpat.Rec.BT601, pixpat.Range.LIMITED
+    )
+    with pytest.raises(pixpat.PixpatError):
+        pixpat.convert(dst, src)
+    dst.rec = pixpat.Rec.BT709
+    pixpat.convert(dst, src)
+
+
+@pytest.mark.parametrize('field', ['rec', 'color_range'])
+def test_draw_pattern_out_of_range_spec_raises(field):
+    w, h = 64, 32
+    dst = pixpat.Buffer([bytearray(w * h * 4)], 'XRGB8888', w, h, [w * 4])
+    setattr(dst, field, 9)
+    with pytest.raises(pixpat.PixpatError):
+        pixpat.draw_pattern(dst, 'smpte')
+
+
 def test_draw_pattern_nv12_semi_planar():
     """Semi-planar NV12: separate Y and interleaved-UV planes."""
     w, h = 64, 32

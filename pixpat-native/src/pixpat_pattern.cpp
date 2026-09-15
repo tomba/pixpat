@@ -71,9 +71,9 @@ static void run_pattern_norm(const Pattern& pat,
 }
 
 // Construct, ready-check, and run a pattern. Patterns whose colors
-// depend on the call's ColorSpec (e.g. native-YUV bar variants) opt
-// in by exposing a (Params, ColorSpec) constructor; the rest take
-// Params only and stay unchanged.
+// depend on the destination's ColorSpec (e.g. native-YUV bar variants)
+// opt in by exposing a (Params, ColorSpec) constructor; the rest take
+// Params only.
 template <typename Pattern>
 static void run_one_pattern(const Params& params,
                             FormatId id, const pixpat_buffer* dst,

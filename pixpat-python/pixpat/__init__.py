@@ -10,9 +10,17 @@ allocating each plane with the correct size and stride for the chosen format.
 
 Pixel data is described by :class:`Buffer`, a passive struct mirroring the
 C ``pixpat_buffer``: format name, width, height, one writable buffer per
-plane, and one row stride per plane. Use :func:`draw_pattern` to fill a
-buffer with a test pattern, and :func:`convert` to convert pixel data
-between formats.
+plane, one row stride per plane, and the color spec (:class:`Rec` and
+:class:`Range`) of the data the planes hold. Use :func:`draw_pattern` to
+fill a buffer with a test pattern, and :func:`convert` to convert pixel
+data between formats.
+
+The color spec belongs to the buffer, not to the call. A YUV buffer
+states how its samples are encoded, and pixpat decodes a source and
+encodes a destination accordingly. The defaults mean the format's
+natural spec: BT.601 and limited range for a YUV format, full range for
+an RGB or raw format. The grayscale (Y-only) formats count as YUV here;
+``"R8"`` and the Bayer formats count as RGB.
 
 Format names follow the convention used by `kms++` and `pixutils`
 (e.g. ``"XRGB8888"``, ``"NV12"``, ``"YUYV"``) — not the DRM/V4L2
@@ -83,34 +91,42 @@ from ._native import (
 
 
 class Rec(IntEnum):
-    """YCbCr color encoding standard used for YUV output formats.
+    """YCbCr color encoding standard of a buffer's samples.
 
-    Selects the matrix used to convert from internal RGB to YUV. Has no
-    effect when drawing into an RGB or raw format.
+    Names the matrix between RGB and YUV. The value is read from
+    YUV-format buffers only. An RGB or raw buffer has no matrix, and the
+    value is ignored for it.
 
     Attributes:
+        DEFAULT: The format's natural matrix, BT.601 for a YUV format.
         BT601: ITU-R BT.601 (standard definition).
         BT709: ITU-R BT.709 (HD).
         BT2020: ITU-R BT.2020 (UHD / HDR, non-constant luminance).
     """
 
-    BT601 = 0
-    BT709 = 1
-    BT2020 = 2
+    DEFAULT = 0
+    BT601 = 1
+    BT709 = 2
+    BT2020 = 3
 
 
 class Range(IntEnum):
-    """Quantization range used for YUV output formats.
+    """Quantization range of a buffer's components.
 
     Attributes:
+        DEFAULT: The format's natural range: limited for a YUV format,
+            full for an RGB or raw one.
         LIMITED: "TV" / studio range — Y in [16, 235], C in [16, 240]
             (scaled to bit depth). What most video pipelines expect.
+            pixpat models RGB and raw buffers in full range only, so
+            this value is rejected for them.
         FULL: "PC" / full range — every component uses the full code range
             (e.g. [0, 255] for 8-bit).
     """
 
-    LIMITED = 0
-    FULL = 1
+    DEFAULT = 0
+    LIMITED = 1
+    FULL = 2
 
 
 class PixpatError(RuntimeError):
@@ -153,6 +169,15 @@ class Buffer:
         strides: Per-plane row stride in bytes. Must have the same
             length as ``planes``. Strides larger than the minimum row
             size are allowed.
+        rec: YCbCr matrix of the data. Used for a YUV format and
+            ignored for an RGB or raw format. Defaults to
+            :attr:`Rec.DEFAULT`, which means BT.601.
+        color_range: Quantization range of the data. Defaults to
+            :attr:`Range.DEFAULT`, which means limited range for a YUV
+            format and full range for an RGB or raw format.
+            :attr:`Range.LIMITED` on an RGB or raw buffer raises
+            :class:`PixpatError`. The field is named ``color_range``
+            because ``range`` is a builtin.
     """
 
     planes: Sequence
@@ -160,6 +185,8 @@ class Buffer:
     width: int
     height: int
     strides: Sequence[int] = field(default_factory=list)
+    rec: Rec = Rec.DEFAULT
+    color_range: Range = Range.DEFAULT
 
 
 def supported_formats() -> list[str]:
@@ -234,12 +261,16 @@ def draw_pattern(
     dst: Buffer,
     pattern: str | None = None,
     *,
-    rec: Rec = Rec.BT601,
-    color_range: Range = Range.LIMITED,
     num_threads: int = 0,
     params: str | Mapping[str, object] | None = None,
 ) -> None:
     """Draw a test pattern into ``dst``.
+
+    The pattern is encoded to the destination's color spec. A YUV
+    destination receives the colors encoded with its ``rec`` and
+    ``color_range``; an RGB or raw destination receives full-range RGB.
+    An RGB or raw destination carries no matrix, so a pattern defined
+    in YUV (``"smpte"``) is decoded as BT.601 / limited range for it.
 
     Args:
         dst: Destination buffer; all planes must be writable.
@@ -276,16 +307,11 @@ def draw_pattern(
               frequency ramping from DC at the center to Nyquist at
               the longer edge. Useful for spotting scaling/aliasing.
 
-            ``"smpte"`` is defined by the spec in BT.709 / Limited.
-            Pass ``rec=Rec.BT709, color_range=Range.LIMITED`` for
-            spec-correct output; other settings produce visibly-wrong
-            colors when drawing into RGB sinks (the caller's matrix is
-            applied to BT.709-encoded values). Callers are trusted —
-            pixpat does not silently override the spec.
-        rec: YCbCr matrix for YUV formats. Ignored for RGB / raw formats.
-            Defaults to :attr:`Rec.BT601`.
-        color_range: Quantization range for YUV formats. Ignored for
-            RGB / raw formats. Defaults to :attr:`Range.LIMITED`.
+            ``"smpte"`` is defined by the spec in BT.709 / Limited. A
+            YUV destination gets those values as they are, whatever its
+            ``rec`` and ``color_range`` say. An RGB destination gets
+            them decoded as BT.601 / limited range, which makes the
+            colors visibly wrong.
         num_threads: Worker-thread count. ``0`` selects a sensible
             default (one per online CPU, capped to a sane maximum);
             ``1`` runs single-threaded with no thread-spawn overhead;
@@ -323,7 +349,10 @@ def draw_pattern(
             ``memoryview``), or ``params`` has an unsupported type.
         PixpatError: The underlying C call failed — typically an unknown
             ``fmt``, dimensions / strides incompatible with the format,
-            or pattern parameters that the pattern rejected.
+            pattern parameters that the pattern rejected, or a color
+            spec that is not valid for ``dst``: ``Range.LIMITED`` on an
+            RGB or raw buffer, or a ``rec`` or ``color_range`` outside
+            the enums.
 
     Example:
         >>> w, h = 640, 480
@@ -346,8 +375,6 @@ def draw_pattern(
 
     c_buf = _Buffer()
     opts = _PatternOpts()
-    opts.rec = int(rec)
-    opts.range = int(color_range)
     opts.num_threads = num_threads
     opts.params = params_bytes
 
@@ -360,6 +387,8 @@ def draw_pattern(
             dst.width,
             dst.height,
             dst.strides,
+            int(dst.rec),
+            int(dst.color_range),
             writable=True,
         )
         rc = _lib.pixpat_draw_pattern(
@@ -374,8 +403,6 @@ def convert(
     dst: Buffer,
     src: Buffer,
     *,
-    rec: Rec = Rec.BT601,
-    color_range: Range = Range.LIMITED,
     num_threads: int = 0,
 ) -> None:
     """Convert pixel data from ``src`` into ``dst``.
@@ -394,16 +421,14 @@ def convert(
     files, numpy arrays with ``writeable=False``); ``dst.planes`` must
     be writable.
 
+    A conversion that crosses the RGB/YUV boundary takes the color math
+    from the YUV buffer's ``rec`` and ``color_range``, the source's or
+    the destination's. RGB to RGB needs no color math. YUV to YUV
+    repacks the samples, so both buffers must carry the same spec.
+
     Args:
         dst: Destination buffer.
         src: Source buffer.
-        rec: YCbCr matrix used when the conversion crosses the RGB/YUV
-            boundary. Ignored when ``src.fmt`` and ``dst.fmt`` share
-            the same color kind. Defaults to :attr:`Rec.BT601`.
-        color_range: Quantization range used when the conversion crosses
-            the RGB/YUV boundary. Ignored when ``src.fmt`` and
-            ``dst.fmt`` share the same color kind. Defaults to
-            :attr:`Range.LIMITED`.
         num_threads: Worker-thread count. ``0`` selects a sensible
             default (one per online CPU, capped to a sane maximum);
             ``1`` runs single-threaded with no thread-spawn overhead;
@@ -417,8 +442,11 @@ def convert(
         TypeError: A ``dst`` plane is read-only.
         PixpatError: The underlying C call failed — typically an
             unknown format name, a format disabled in the current build
-            (or disabled in the requested direction), or dimensions /
-            strides incompatible with one of the formats.
+            (or disabled in the requested direction), dimensions /
+            strides incompatible with one of the formats, or a color
+            spec pixpat cannot serve: ``Range.LIMITED`` on an RGB or
+            raw buffer, two YUV buffers whose ``rec`` or
+            ``color_range`` differ, or a value outside the enums.
 
     Example:
         Cross-color-kind, multi-plane on both sides — paint an NV12
@@ -450,8 +478,6 @@ def convert(
     c_dst = _Buffer()
     c_src = _Buffer()
     opts = _ConvertOpts()
-    opts.rec = int(rec)
-    opts.range = int(color_range)
     opts.num_threads = num_threads
 
     with _PinnedBuffers() as pins:
@@ -463,6 +489,8 @@ def convert(
             dst.width,
             dst.height,
             dst.strides,
+            int(dst.rec),
+            int(dst.color_range),
             writable=True,
             role='dst',
         )
@@ -474,6 +502,8 @@ def convert(
             src.width,
             src.height,
             src.strides,
+            int(src.rec),
+            int(src.color_range),
             writable=False,
             role='src',
         )

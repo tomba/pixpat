@@ -48,8 +48,6 @@ int main(void)
 
 	pixpat_pattern_opts pat;
 	memset(&pat, 0, sizeof(pat));
-	pat.rec = PIXPAT_REC_BT709;
-	pat.range = PIXPAT_RANGE_LIMITED;
 	CHECK(pixpat_draw_pattern(&fb, "smpte", &pat) == 0);
 	/* Cover the NULL-opts path. */
 	CHECK(pixpat_draw_pattern(&fb, NULL, NULL) == 0);
