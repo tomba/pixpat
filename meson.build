@@ -36,6 +36,20 @@ generated = custom_target('pixpat-codegen',
     depend_files : [gen_pixpat, format_catalog_h, pattern_catalog_h],
 )
 
+# Values behind pixpat_build_info(). Each one is a function of the source
+# tree and the meson options, never of the clock or the build path, so two
+# builds of the same tree with the same options stay byte-identical.
+build_info = configuration_data()
+build_info.set_quoted('PIXPAT_BUILD_VERSION', meson.project_version())
+build_info.set_quoted('PIXPAT_BUILD_BUILDTYPE', get_option('buildtype'))
+build_info.set_quoted('PIXPAT_BUILD_OPTIMIZATION', get_option('optimization'))
+build_info.set_quoted('PIXPAT_BUILD_DEBUG', get_option('debug') ? '1' : '0')
+build_info.set_quoted('PIXPAT_BUILD_LTO', get_option('b_lto') ? '1' : '0')
+build_info.set_quoted('PIXPAT_BUILD_CPP_ARGS', ' '.join(get_option('cpp_args')))
+build_info.set_quoted('PIXPAT_BUILD_PROFILE', get_option('config'))
+build_info.set_quoted('PIXPAT_BUILD_CPU_FAMILY', host_machine.cpu_family())
+configure_file(output : 'pixpat_build_info.h', configuration : build_info)
+
 # Ask the generator which features are enabled. Drives the conditional
 # source list (pixpat_pattern.cpp / pixpat_convert.cpp) and gates the
 # C/C++ smoke tests, which assume both APIs work.

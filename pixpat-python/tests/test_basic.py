@@ -1,5 +1,6 @@
 """Smoke tests for the pixpat Python bindings."""
 
+import importlib.metadata
 import struct
 
 import pixpat
@@ -43,6 +44,28 @@ def test_every_supported_pattern_draws():
     # pattern's required keys.
     for name in pixpat.supported_patterns():
         pixpat.draw_pattern(buf, name, params={'color': 'ff0000', 'pos': 0})
+
+
+def test_build_info():
+    info = pixpat.build_info()
+    for key in (
+        'version',
+        'compiler',
+        'buildtype',
+        'optimization',
+        'debug',
+        'ndebug',
+        'lto',
+        'cpp_args',
+        'profile',
+        'cpu_family',
+    ):
+        assert key in info
+    # pyproject.toml and meson.build each carry the version. Nothing
+    # else checks that they agree.
+    assert info['version'] == importlib.metadata.version('pixpat')
+    assert info['compiler'].split()[0] in ('gcc', 'clang')
+    assert info['ndebug'] in ('0', '1')
 
 
 def test_draw_pattern_xrgb8888():

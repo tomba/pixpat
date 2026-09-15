@@ -349,6 +349,23 @@ size_t pixpat_pattern_count(void);
  */
 const char* pixpat_pattern_name(size_t idx);
 
+/*
+ * Return a description of this build of the library: one
+ * "pixpat.<key>=<value>" line per item, newline-separated. The keys are
+ * version, compiler, buildtype, optimization, debug, ndebug, lto,
+ * cpp_args, profile and cpu_family. More may be added; readers must
+ * ignore keys they do not know.
+ *
+ * The same text is stored verbatim in the library image, so it can be
+ * read from the file without loading the library:
+ *
+ *     strings libpixpat.so | grep '^pixpat\.'
+ *
+ * The returned pointer references storage owned by the library and is
+ * valid for the lifetime of the process; the caller must not free it.
+ */
+const char* pixpat_build_info(void);
+
 #ifdef __cplusplus
 }
 #endif

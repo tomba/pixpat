@@ -31,6 +31,8 @@ int main(void)
 	CHECK(pixpat_format_supported("XRGB8888") == 1);
 	CHECK(pixpat_pattern_count() > 0);
 	CHECK(pixpat_pattern_supported("smpte") == 1);
+	CHECK(pixpat_build_info() != NULL);
+	CHECK(strncmp(pixpat_build_info(), "pixpat.version=", 15) == 0);
 
 	const uint32_t w = 32, h = 16;
 	uint8_t *rgb = (uint8_t *)calloc((size_t)w * h * 4, 1);

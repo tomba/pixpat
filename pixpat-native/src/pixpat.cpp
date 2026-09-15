@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "pixpat_build_info.h"
 #include "pixpat_config.h"
 
 #include "color.h"
@@ -284,6 +285,40 @@ static_assert(sizeof(s_format_info) / sizeof(s_format_info[0]) == s_format_catal
 
 } // namespace pixpat
 
+#if defined(__clang__)
+#define PIXPAT_BUILD_COMPILER "clang " __clang_version__
+#elif defined(__GNUC__)
+#define PIXPAT_BUILD_COMPILER "gcc " __VERSION__
+#else
+#define PIXPAT_BUILD_COMPILER "unknown"
+#endif
+
+#ifdef NDEBUG
+#define PIXPAT_BUILD_NDEBUG "1"
+#else
+#define PIXPAT_BUILD_NDEBUG "0"
+#endif
+
+namespace pixpat {
+
+// The compiler and ndebug lines come from this translation unit rather
+// than from the meson options, so they report what was compiled, not what
+// was configured. Every line carries the "pixpat." prefix so that the
+// block can be picked out of the output of strings(1).
+constexpr char s_build_info[] =
+	"pixpat.version=" PIXPAT_BUILD_VERSION "\n"
+	"pixpat.compiler=" PIXPAT_BUILD_COMPILER "\n"
+	"pixpat.buildtype=" PIXPAT_BUILD_BUILDTYPE "\n"
+	"pixpat.optimization=" PIXPAT_BUILD_OPTIMIZATION "\n"
+	"pixpat.debug=" PIXPAT_BUILD_DEBUG "\n"
+	"pixpat.ndebug=" PIXPAT_BUILD_NDEBUG "\n"
+	"pixpat.lto=" PIXPAT_BUILD_LTO "\n"
+	"pixpat.cpp_args=" PIXPAT_BUILD_CPP_ARGS "\n"
+	"pixpat.profile=" PIXPAT_BUILD_PROFILE "\n"
+	"pixpat.cpu_family=" PIXPAT_BUILD_CPU_FAMILY "\n";
+
+} // namespace pixpat
+
 // Marks the C entry points as part of the public ABI: restores default
 // visibility against the build-wide -fvisibility=hidden, so they are
 // exported from libpixpat.so.
@@ -445,6 +480,11 @@ PIXPAT_API const char* pixpat_pattern_name(size_t idx)
 			return pixpat::s_pattern_table[i].name;
 	}
 	return nullptr;
+}
+
+PIXPAT_API const char* pixpat_build_info(void)
+{
+	return pixpat::s_build_info;
 }
 
 } // extern "C"

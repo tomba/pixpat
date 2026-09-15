@@ -92,6 +92,9 @@ _lib.pixpat_pattern_count.restype = ctypes.c_size_t
 _lib.pixpat_pattern_name.argtypes = [ctypes.c_size_t]
 _lib.pixpat_pattern_name.restype = ctypes.c_char_p
 
+_lib.pixpat_build_info.argtypes = []
+_lib.pixpat_build_info.restype = ctypes.c_char_p
+
 
 class _Py_buffer(ctypes.Structure):
     _fields_ = [

@@ -301,6 +301,23 @@ The editable install symlinks `build/libpixpat.so` into the
 package, so rebuilding the native side is picked up without
 re-installing.
 
+### Identifying a build
+
+`pixpat_build_info()` returns how the loaded library was built, as
+`pixpat.<key>=<value>` lines: version, compiler, buildtype,
+optimization level, whether asserts are compiled out, LTO, extra
+`cpp_args`, the profile and the CPU family. `pixpat.build_info()`
+returns the same as a dict. The text is stored verbatim in the library,
+so a file on disk answers without being loaded:
+
+```sh
+strings build/libpixpat.so | grep '^pixpat\.'
+```
+
+The Python package warns at import when the library's version differs
+from the package metadata. Under an editable install that means a stale
+`build/`, or a package installed before a version bump.
+
 ### Python tests
 
 From the repo root, after an editable install:

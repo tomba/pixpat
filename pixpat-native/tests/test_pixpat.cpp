@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 // CHECK always evaluates its expression so the test still runs in
@@ -31,6 +32,8 @@ int main()
 	CHECK(pixpat_format_name(0) != nullptr);
 	CHECK(pixpat_format_supported("XRGB8888") == 1);
 	CHECK(pixpat_format_supported("NOT_A_REAL_FORMAT") == 0);
+	CHECK(pixpat_build_info() != nullptr);
+	CHECK(std::strncmp(pixpat_build_info(), "pixpat.version=", 15) == 0);
 
 	// Pattern introspection.
 	CHECK(pixpat_pattern_count() > 0);

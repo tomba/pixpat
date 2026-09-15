@@ -76,6 +76,8 @@ destination side must always be writable.
 """
 
 import ctypes
+import importlib.metadata
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -85,6 +87,7 @@ from ._native import (
     _ConvertOpts,
     _fill_buffer,
     _lib,
+    _lib_override,
     _PatternOpts,
     _PinnedBuffers,
 )
@@ -226,6 +229,28 @@ def is_pattern_supported(pattern: str) -> bool:
     does not materialize the full list.
     """
     return bool(_lib.pixpat_pattern_supported(pattern.encode('ascii')))
+
+
+def build_info() -> dict[str, str]:
+    """Return how the loaded ``libpixpat.so`` was built.
+
+    The keys are ``version``, ``compiler``, ``buildtype``,
+    ``optimization``, ``debug``, ``ndebug``, ``lto``, ``cpp_args``,
+    ``profile`` and ``cpu_family``; more may be added. Values are the
+    strings the library reports, so a boolean is ``'0'`` or ``'1'``.
+
+    The same text is stored in the library file, one
+    ``pixpat.<key>=<value>`` line per item, so a file on disk answers
+    without being loaded::
+
+        strings libpixpat.so | grep '^pixpat\\.'
+    """
+    text = _lib.pixpat_build_info().decode('utf-8')
+    info = {}
+    for line in text.splitlines():
+        key, _, value = line.partition('=')
+        info[key.removeprefix('pixpat.')] = value
+    return info
 
 
 def _serialize_pattern_params(
@@ -533,6 +558,7 @@ __all__ = [
     'PixpatError',
     'Range',
     'Rec',
+    'build_info',
     'convert',
     'draw_pattern',
     'is_pattern_supported',
@@ -540,3 +566,26 @@ __all__ = [
     'supported_formats',
     'supported_patterns',
 ]
+
+
+def _warn_on_version_mismatch() -> None:
+    """Either side goes stale silently: the editable install symlinks the
+    developer's own build/, and the package metadata is frozen at install
+    time. A PIXPAT_LIB override is an explicit choice and is left alone."""
+    if _lib_override:
+        return
+    try:
+        pkg_version = importlib.metadata.version('pixpat')
+    except importlib.metadata.PackageNotFoundError:
+        return
+    lib_version = build_info().get('version')
+    if lib_version != pkg_version:
+        warnings.warn(
+            f'pixpat package metadata says {pkg_version} but the loaded libpixpat.so '
+            f'reports {lib_version}; rebuild the library or reinstall the package',
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
+
+_warn_on_version_mismatch()
