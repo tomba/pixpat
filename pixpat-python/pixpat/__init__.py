@@ -269,8 +269,10 @@ def draw_pattern(
     The pattern is encoded to the destination's color spec. A YUV
     destination receives the colors encoded with its ``rec`` and
     ``color_range``; an RGB or raw destination receives full-range RGB.
-    An RGB or raw destination carries no matrix, so a pattern defined
-    in YUV (``"smpte"``) is decoded as BT.601 / limited range for it.
+    A pattern whose samples are defined in a fixed color spec
+    (``"smpte"``) carries that spec. Its samples are re-encoded from
+    that spec to a YUV destination's ``rec`` and ``color_range``, and
+    decoded from that spec for an RGB or raw destination.
 
     Args:
         dst: Destination buffer; all planes must be writable.
@@ -307,11 +309,13 @@ def draw_pattern(
               frequency ramping from DC at the center to Nyquist at
               the longer edge. Useful for spotting scaling/aliasing.
 
-            ``"smpte"`` is defined by the spec in BT.709 / Limited. A
-            YUV destination gets those values as they are, whatever its
-            ``rec`` and ``color_range`` say. An RGB destination gets
-            them decoded as BT.601 / limited range, which makes the
-            colors visibly wrong.
+            ``"smpte"`` is defined by the spec in BT.709 / limited
+            range, and the pattern carries that spec. A YUV destination
+            receives the values re-encoded to its own ``rec`` and
+            ``color_range``. A destination with :attr:`Rec.BT709` and
+            :attr:`Range.LIMITED` receives the exact code values of
+            the spec. An RGB destination receives the values decoded
+            from BT.709 / limited range.
         num_threads: Worker-thread count. ``0`` selects a sensible
             default (one per online CPU, capped to a sane maximum);
             ``1`` runs single-threaded with no thread-spawn overhead;

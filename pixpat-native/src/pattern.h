@@ -21,6 +21,7 @@ namespace pixpat::patterns
 //   explicit Pat(const Params&) noexcept;
 //   Pixel sample(size_t x, size_t y, size_t W, size_t H) const noexcept;
 //   bool ready() const noexcept;   // optional, default true
+//   static constexpr ColorSpec native_spec;  // optional, see Smpte
 // Patterns that don't read params ignore the constructor argument.
 
 namespace detail
@@ -107,13 +108,14 @@ struct Kmstest {
 	}
 };
 
-// SMPTE RP 219-1:2014 color bar pattern. Emits YUV directly with
-// pixel values defined by the spec in BT.709 / Limited range. A YUV
-// sink stores them as they are. An RGB sink decodes them with the
-// call's ColorSpec, which is BT.601 / Limited, so the colors come out
-// visibly wrong.
+// SMPTE RP 219-1:2014 color bar pattern. Emits YUV directly, with the
+// pixel values the spec defines in BT.709 / Limited range.
+// 'native_spec' states that spec. The pipeline re-encodes the samples
+// to a YUV sink's own rec and range, and decodes them from BT.709 /
+// Limited for an RGB sink.
 struct Smpte {
 	using Pixel = YUV16;
+	static constexpr ColorSpec native_spec{ Rec::BT709, Range::Limited };
 
 	explicit Smpte(const Params&) noexcept {
 	}

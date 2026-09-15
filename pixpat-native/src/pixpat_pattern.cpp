@@ -28,16 +28,21 @@ namespace pixpat
 #include "pixpat_caps.inc"
 
 // Cold pattern path: fill a per-thread normalized line buffer with
-// Pattern samples in the pattern's native color kind, run a cross-
-// color-kind pass over the buffer if the sink wants the other kind,
-// then hand the buffer to the destination's per-format pack via
+// Pattern samples in the pattern's native color kind, run a color
+// pass over the buffer to bring it to the destination's kind and
+// spec, then hand the buffer to the destination's per-format pack via
 // s_format_info. Same shape as run_norm in pixpat_convert.cpp.
+//
+// 'dst_spec' is the destination's color spec. A pattern that declares
+// Pattern::native_spec emits its samples in that spec. A pattern
+// without one is constructed with 'dst_spec' and builds its colors in
+// it.
 template <typename Pattern>
 static void run_pattern_norm(const Pattern& pat,
                              FormatId dst_id, const pixpat_buffer* dst,
                              size_t W, size_t H,
                              size_t by_start, size_t by_end,
-                             ColorSpec spec)
+                             ColorSpec dst_spec)
 {
 	using P = typename Pattern::Pixel;
 	constexpr bool pat_is_rgb = std::is_same_v<P, RGB16>;
@@ -50,22 +55,36 @@ static void run_pattern_norm(const Pattern& pat,
 	thread_local std::vector<uint8_t> norm;
 	norm.resize(bh * W * sizeof(RGB16));   // RGB16 / YUV16 same size
 
-	const ColorCoeffs c = coeffs_for(spec);
-	const bool need_xfm = (pat_is_rgb && di.kind == ColorKind::YUV) ||
-	                      (!pat_is_rgb && di.kind == ColorKind::RGB);
+	const ColorSpec src_spec = [&] {
+					   if constexpr (requires { Pattern::native_spec; })
+						   return Pattern::native_spec;
+					   else
+						   return dst_spec;
+				   }();
+
+	// Into an RGB sink the samples are decoded with the pattern's spec.
+	// Into a YUV sink an RGB pattern is encoded with the destination's
+	// spec, and a YUV pattern is re-encoded when the two specs differ.
+	// A YUV pattern already in the destination's spec needs no pass.
+	const bool to_yuv = pat_is_rgb && di.kind == ColorKind::YUV;
+	const bool to_rgb = !pat_is_rgb && di.kind == ColorKind::RGB;
+	const bool reencode = !pat_is_rgb && di.kind == ColorKind::YUV &&
+	                      src_spec != dst_spec;
+	const ColorCoeffs c = coeffs_for(pat_is_rgb ? dst_spec : src_spec);
+	const ReencodeCoeffs rc = reencode_coeffs_for(src_spec, dst_spec);
 
 	for (size_t by = by_start; by < by_end; by += bh) {
 		auto* px = reinterpret_cast<P*>(norm.data());
 		for (size_t dy = 0; dy < bh; ++dy)
 			for (size_t x = 0; x < W; ++x)
 				px[dy * W + x] = pat.sample(x, by + dy, W, H);
-		if (need_xfm) {
-			const size_t n = bh * W;
-			if constexpr (pat_is_rgb)
-				norm_rgb_to_yuv(norm.data(), n, c);
-			else
-				norm_yuv_to_rgb(norm.data(), n, c);
-		}
+		const size_t n = bh * W;
+		if (to_yuv)
+			norm_rgb_to_yuv(norm.data(), n, c);
+		else if (to_rgb)
+			norm_yuv_to_rgb(norm.data(), n, c);
+		else if (reencode)
+			norm_yuv_to_yuv(norm.data(), n, rc);
 		di.pack(dst, norm.data(), by, W);
 	}
 }

@@ -445,19 +445,23 @@ supported names and their parameters is in
 Dispatch is intentionally simple: every (pattern, sink) pair takes
 one normalized-pivot path. The per-pattern fill writes the normalized
 line buffer in the pattern's own color kind. A color pass over the
-buffer then converts it to the destination's kind, and the per-sink
-pack encodes the line into the destination memory layout. Total cost
-is *O(N + M)*: adding a pattern is one fill specialization, adding a
-format is automatic.
+buffer then converts it to the destination's kind and spec, and the
+per-sink pack encodes the line into the destination memory layout.
+Total cost is *O(N + M)*: adding a pattern is one fill
+specialization, adding a format is automatic.
 
 A pattern may have both an RGB-native and a YUV-native variant, as
 `hbar` and `vbar` have. The sink's color kind picks the variant, and
 the color pass then has nothing to convert.
 
-The SMPTE pattern's pixel values are spec-defined in BT.709 /
-Limited. A YUV destination stores them as they are, whatever its own
-rec and range say; an RGB destination decodes them as BT.601 /
-Limited, which makes the colors visibly wrong.
+A pattern may also declare the color spec of its samples. The SMPTE
+bars do: RP 219-1 defines their code values in BT.709 / Limited. A
+YUV destination receives them re-encoded to its own rec and range. A
+destination declared BT.709 / Limited receives the exact code values
+of the spec. An RGB destination receives them decoded from BT.709 /
+Limited. A YUV-native pattern that declares no spec is constructed
+with the destination's spec and builds its colors in it, so the color
+pass has nothing to do.
 
 `pixpat_pattern_opts::params` is parsed once at the C entry point
 into a `Params` instance, then handed to the pattern constructor;

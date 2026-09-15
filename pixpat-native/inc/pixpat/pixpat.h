@@ -192,9 +192,10 @@ typedef struct {
  * constraints (see pixpat_buffer). The pattern is encoded to the
  * destination's color spec: a YUV destination receives the colors
  * encoded with its rec and range, an RGB or raw destination receives
- * full-range RGB. An RGB or raw destination carries no matrix, so a
- * pattern that is defined in YUV ("smpte" below) is decoded as BT.601
- * / Limited for it.
+ * full-range RGB. A pattern whose samples are defined in a fixed color
+ * spec ("smpte" below) carries that spec. Its samples are re-encoded
+ * from that spec to a YUV destination's rec and range, and decoded
+ * from that spec for an RGB or raw destination.
  *
  * `pattern` selects the pattern to draw (NUL-terminated ASCII). NULL
  * selects the default ("kmstest"); any other unrecognized name returns
@@ -204,11 +205,13 @@ typedef struct {
  * catalog:
  *   "kmstest"  - default test pattern (color gradients with ramps),
  *                originally from kmstest.
- *   "smpte"    - SMPTE RP 219-1 color bars. Pixel values are spec-
- *                defined in BT.709 / Limited. A YUV destination gets
- *                them as they are, whatever its rec and range say. An
- *                RGB destination gets them decoded as BT.601 /
- *                Limited, which makes the colors visibly wrong.
+ *   "smpte"    - SMPTE RP 219-1 color bars. The spec defines the
+ *                pixel values in BT.709 / Limited, and the pattern
+ *                carries that spec. A YUV destination receives the
+ *                values re-encoded to its own rec and range. A
+ *                destination with rec=BT709 and range=LIMITED receives
+ *                the exact code values of the spec. An RGB destination
+ *                receives the values decoded from BT.709 / Limited.
  *   "plain"    - solid color fill from opts->params. Reads "color=<hex>"
  *                (hex, case-insensitive, optional "0x" prefix). The
  *                number of hex digits selects the layout:

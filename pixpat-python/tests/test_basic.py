@@ -573,6 +573,100 @@ def test_convert_yuv_reencode_thread_counts_agree():
     assert to_bt2020_full(1) == to_bt2020_full(3)
 
 
+def _smpte_nv12(w, h, rec=pixpat.Rec.DEFAULT, color_range=pixpat.Range.DEFAULT):
+    """The smpte pattern drawn into an NV12 buffer of a given spec."""
+    y = bytearray(w * h)
+    uv = bytearray(w * (h // 2))
+    pixpat.draw_pattern(pixpat.Buffer([y, uv], 'NV12', w, h, [w, w], rec, color_range), 'smpte')
+    return y, uv
+
+
+def test_draw_pattern_smpte_bt709_code_values():
+    """SMPTE RP 219-1 defines the bars in BT.709 / limited range, and
+    the pattern carries that spec. A destination with that spec
+    receives the 12-bit code values of the spec. An 8-bit sink stores
+    value >> 4."""
+    w, h = 64, 32
+    y, uv = _smpte_nv12(w, h, pixpat.Rec.BT709, pixpat.Range.LIMITED)
+    # 75% white bar: Y = 2884, neutral chroma.
+    assert y[5 * w + 10] == 180
+    assert (uv[2 * w + 10], uv[2 * w + 11]) == (128, 128)
+    # 40% gray margin at the left edge: Y = 1658.
+    assert y[0] == 103
+    # PLUGE -2% step in the bottom band: Y = 186.
+    assert y[24 * w + 38] == 11
+
+
+def test_draw_pattern_smpte_reencodes_to_the_destination_spec():
+    """The default NV12 spec is BT.601 / limited range, so the bars
+    are re-encoded from BT.709. The reference re-encodes the stored
+    8-bit frame, not the 12-bit values of the pattern. Its 4:2:0 chroma
+    is averaged across the bar edges before the matrix mixes it into Y,
+    so the columns next to an edge differ by up to four code values."""
+    w, h = 64, 32
+    y, uv = _smpte_nv12(w, h)
+    y709, uv709 = _smpte_nv12(w, h, pixpat.Rec.BT709, pixpat.Range.LIMITED)
+    y601 = bytearray(w * h)
+    uv601 = bytearray(w * (h // 2))
+    pixpat.convert(
+        pixpat.Buffer([y601, uv601], 'NV12', w, h, [w, w], pixpat.Rec.BT601, pixpat.Range.LIMITED),
+        pixpat.Buffer([y709, uv709], 'NV12', w, h, [w, w], pixpat.Rec.BT709, pixpat.Range.LIMITED),
+    )
+    assert all(abs(a - b) <= 4 for a, b in zip(y, y601))
+    assert all(abs(a - b) <= 1 for a, b in zip(uv, uv601))
+    # The BT.709 values themselves are up to 21 code values away.
+    assert y != y709
+
+
+def test_draw_pattern_smpte_pluge_survives_the_reencode():
+    """The -2% PLUGE step sits at Y = 11, below the limited-range
+    black of 16. Its chroma is neutral and the range does not change,
+    so the re-encode into the default destination keeps it at 11."""
+    w, h = 64, 32
+    y, _ = _smpte_nv12(w, h)
+    assert y[24 * w + 38] == 11
+
+
+def test_draw_pattern_smpte_rgb_destination_decodes_from_bt709():
+    """An RGB destination has no spec, so the decode uses the
+    pattern's spec."""
+    w, h = 64, 32
+    stride = w * 3
+    bgr = bytearray(stride * h)
+    pixpat.draw_pattern(pixpat.Buffer([bgr], 'BGR888', w, h, [stride]), 'smpte')
+
+    wide = bytearray(w * h * 8)
+    yuv709 = pixpat.Buffer(
+        [wide], 'AVUY16161616', w, h, [w * 8], pixpat.Rec.BT709, pixpat.Range.LIMITED
+    )
+    pixpat.draw_pattern(yuv709, 'smpte')
+    ref = bytearray(stride * h)
+    pixpat.convert(pixpat.Buffer([ref], 'BGR888', w, h, [stride]), yuv709)
+    assert all(abs(a - b) <= 1 for a, b in zip(bgr, ref))
+
+    # 75% yellow bar. BGR888 holds B at the highest address, so the
+    # bytes run R, G, B. The BT.601 decode gives (188, 204, 6).
+    i = 5 * stride + 18 * 3
+    assert all(abs(a - b) <= 2 for a, b in zip(bgr[i : i + 3], (190, 191, 0)))
+
+
+def test_draw_pattern_rgb_native_pattern_takes_the_destination_spec():
+    """kmstest emits RGB, and the destination's spec encodes it."""
+    w, h = 64, 32
+
+    def kmstest_nv12(rec, color_range):
+        y = bytearray(w * h)
+        uv = bytearray(w * (h // 2))
+        pixpat.draw_pattern(
+            pixpat.Buffer([y, uv], 'NV12', w, h, [w, w], rec, color_range), 'kmstest'
+        )
+        return bytes(y), bytes(uv)
+
+    default = kmstest_nv12(pixpat.Rec.DEFAULT, pixpat.Range.DEFAULT)
+    assert default == kmstest_nv12(pixpat.Rec.BT601, pixpat.Range.LIMITED)
+    assert default != kmstest_nv12(pixpat.Rec.BT709, pixpat.Range.LIMITED)
+
+
 @pytest.mark.parametrize('field', ['rec', 'color_range'])
 def test_draw_pattern_out_of_range_spec_raises(field):
     w, h = 64, 32
