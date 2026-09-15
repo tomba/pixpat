@@ -53,6 +53,7 @@ GROUPS = (
     'coverage',
     'convert-breadth',
     'convert-depth',
+    'convert-reencode',
     'patterns',
     'pattern-errors',
     'pads',
@@ -101,6 +102,18 @@ PARAMS_CASES: list[tuple[bytes | None, bytes | None]] = [
     (b'hbar', b'pos=1000'),  # bar entirely off the image
     (b'vbar', b'pos=90,width=100'),  # runs off the right edge
 ]
+# YUV to YUV between two colour specs. ABI 1 cannot express this: it
+# has one spec per call. Every ordered pair of these formats, src == dst
+# included, is checked against spec pairs that cover a matrix change, a
+# range change, and both.
+REENCODE_FORMATS = ['NV12', 'YUYV', 'Y8', 'P010', 'AVUY16161616']
+REENCODE_SPECS: list[tuple[tuple[int, int], tuple[int, int]]] = [
+    ((0, 0), (1, 1)),
+    ((1, 0), (0, 0)),
+    ((0, 0), (0, 1)),
+    ((2, 1), (1, 0)),
+]
+
 PATTERN_ERRORS: list[tuple[str, bytes, bytes | None]] = [
     ('plain-no-color', b'plain', None),
     ('plain-bad-hex', b'plain', b'color=zzzzzz'),
@@ -242,6 +255,30 @@ def _conv(group, src, dst, w, h, rec, rng, threads, seed, pad=0) -> Check:
     )
 
 
+def _run_reencode(lib: Lib, src_fmt, dst_fmt, src_spec, dst_spec, threads, seed) -> Result:
+    """Returns (rc, [dst plane bytes]), with a spec on each buffer
+    rather than one on the call. The source fill is a function of
+    'seed' only, so two libraries see identical input."""
+    src = make_frame(src_fmt, 96, 32, fill=random.Random(repr(seed)))
+    dst = make_frame(dst_fmt, 96, 32)
+    rc = lib.convert_call(dst, src, threads=threads, src_spec=src_spec, dst_spec=dst_spec)()
+    return rc, dst.bytes()
+
+
+def _reencode(src, dst, src_spec, dst_spec, threads, seed) -> Check:
+    label = (
+        f'{src}->{dst} 96x32 src={src_spec[0]},{src_spec[1]} '
+        f'dst={dst_spec[0]},{dst_spec[1]} t={threads}'
+    )
+    s = (seed, src, dst, src_spec, dst_spec)
+    return Check(
+        'convert-reencode',
+        label,
+        lambda lib: _run_reencode(lib, src, dst, src_spec, dst_spec, threads, s),
+        2,
+    )
+
+
 def _pat(pattern, params, dst, w, h, rec, rng, threads) -> Check:
     name = pattern.decode('ascii') if pattern else 'NULL'
     ptxt = params.decode('ascii') if params else '-'
@@ -310,6 +347,15 @@ def checks(filt: Filter, tier: str = 'full', seed: int = 1) -> Iterator[Check]:
                         if (w, h, rec, rng, threads) == (96, 32, brec, brng, 1):
                             continue  # already covered by the breadth pass
                         yield _conv('convert-depth', src, dst, w, h, rec, rng, threads, seed)
+
+    # --- YUV to YUV across two specs
+    for src in REENCODE_FORMATS:
+        for dst in REENCODE_FORMATS:
+            if not filt.matches(Case('convert', src, dst)):
+                continue
+            for src_spec, dst_spec in REENCODE_SPECS:
+                for threads in (1, 4) if full else (1,):
+                    yield _reencode(src, dst, src_spec, dst_spec, threads, seed)
 
     # --- patterns
     for pattern, params in PATTERN_CASES:

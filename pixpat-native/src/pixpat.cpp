@@ -366,25 +366,16 @@ PIXPAT_API int pixpat_convert(const pixpat_buffer* dst,
 			const unsigned n_threads = opts
 			        ? pixpat::validate_thread_count(opts->num_threads)
 			        : pixpat::default_thread_count();
-			// The YUV side carries the color math. Two YUV buffers
-			// are a repack, which needs one spec for both.
 			const pixpat::ColorSpec src_spec =
 				pixpat::buffer_spec(src, si.kind);
 			const pixpat::ColorSpec dst_spec =
 				pixpat::buffer_spec(dst, di.kind);
-			if (si.kind == pixpat::ColorKind::YUV &&
-			    di.kind == pixpat::ColorKind::YUV &&
-			    src_spec != dst_spec)
-				throw pixpat::invalid_argument(
-					      "src and dst YUV specs differ");
-			const pixpat::ColorSpec spec =
-				si.kind == pixpat::ColorKind::YUV ? src_spec : dst_spec;
 
 			pixpat::run_stripes(src->height, vs, n_threads,
 			                    [&](size_t y0, size_t y1) {
 					pixpat::dispatch_convert(src_id, dst_id, src, dst,
 					                         src->width, src->height,
-					                         y0, y1, spec);
+					                         y0, y1, src_spec, dst_spec);
 				});
 			return 0;
 		} catch (const std::exception&) {

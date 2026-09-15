@@ -42,8 +42,8 @@ generation**, with a C API and Python bindings.
 - **Format conversion** between packed / semiplanar / planar YUV,
   RGB, raw Bayer, and grayscale. Each buffer states the color spec of
   its data: the BT.601 / BT.709 / BT.2020 matrix and the limited / full
-  quantization range. Cross-color-kind conversions (RGB ↔ YUV) honor
-  it. See [Color spec](#color-spec).
+  quantization range. Conversions honor it, and two YUV buffers with
+  different specs are re-encoded. See [Color spec](#color-spec).
 - **Caller-owned pixel memory.** Callers pass plane pointers and
   strides; pixpat never allocates pixel buffers. The only internal
   allocation is a small per-thread normalized line buffer reused
@@ -354,7 +354,7 @@ The normalized pixel type does double duty:
   *pack from norm* — share a per-thread normalized line buffer.
   Each leg is a templated function: one body per source, one per
   sink. Cross-color-kind conversions add an in-place ColorXfm pass over
-  the buffer between the two legs.
+  the buffer between the two legs, and a YUV re-encode adds its own.
 
 Whether a particular conversion runs on the hot or cold path is
 decided by the dispatch tier described in [Two-tier
@@ -379,7 +379,20 @@ The two color kinds decide what a conversion does with the two specs:
   the YUV side, whether that is the source or the destination.
 - **RGB to RGB** — no color math.
 - **YUV to YUV, equal specs** — a repack of the samples.
-- **YUV to YUV, different specs** — not supported; the call fails.
+- **YUV to YUV, different specs** — a re-encode.
+
+The decode with the source spec and the encode with the destination
+spec are both affine maps on the normalized components. Their
+composition is one 3×3 matrix plus an offset. pixpat recovers the
+composition by evaluating decode-then-encode on the origin and the
+three unit vectors. The composition is applied once per pixel, with
+one rounding and no intermediate clamp to the RGB gamut. A sample
+outside the nominal range, such as a sub-black or super-white PLUGE
+step, keeps its value if the destination range has room for it.
+
+A re-encode runs on the cold path. Dispatch routes it there before
+the hot-pivot probes, because a fused arm between two YUV formats
+carries an identity `ColorXfm` and cannot express it.
 
 `primaries` and `xfer` accept only `DEFAULT`. The fields exist so
 that a gamut or transfer-function conversion can be added without an
@@ -477,12 +490,14 @@ for each row group:
     unpack_to_norm<Source>(buf, src, ...)
     if RGB ↔ YUV:
         in-place ColorXfm pass over buf
+    else if the two YUV specs differ:
+        in-place re-encode pass over buf
     pack_from_norm<Sink>(dst, buf, ...)
 ```
 
 `unpack_to_norm<Source>` and `pack_from_norm<Sink>` are plain
 templated functions — one body per source, one per sink, not per
-pair. With ~2N legs plus two cross-color-kind helpers, the cold path fits
+pair. With ~2N legs plus three in-place color passes, the cold path fits
 in a small fixed code budget independent of the number of pairs.
 
 Adding a hot pivot is mechanical (one entry in the build config —
@@ -538,11 +553,17 @@ decode→encode at the same bit depth is exact; full conversions are
 not — they go through float color math and, where bit depths differ,
 truncation.
 
+A YUV to YUV re-encode ([Color spec](#color-spec)) runs its composed
+matrix in float as well. The result is rounded half up once and
+clamped to the normalized 16-bit range. There is no clamp to the RGB
+gamut in between.
+
 Alpha rules:
 
 - Source without A → `a = 0`.
 - Same-color-kind ColorXfm → `a` unchanged.
 - Cross-color-kind ColorXfm → `a` reset to `0xFFFF`.
+- YUV re-encode → same color kind, so `a` unchanged.
 - Sinks with A encode `a`; sinks with X write zero.
 
 ### Build-time configuration and codegen

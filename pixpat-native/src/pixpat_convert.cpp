@@ -45,7 +45,7 @@ static void run_norm(FormatId src_id, FormatId dst_id,
                      const pixpat_buffer* src, const pixpat_buffer* dst,
                      size_t W, size_t H,
                      size_t by_start, size_t by_end,
-                     ColorSpec spec)
+                     ColorSpec src_spec, ColorSpec dst_spec)
 {
 	const auto& si = s_format_info[size_t(src_id)];
 	const auto& di = s_format_info[size_t(dst_id)];
@@ -62,15 +62,25 @@ static void run_norm(FormatId src_id, FormatId dst_id,
 	thread_local std::vector<uint8_t> norm;
 	norm.resize(bh * W * sizeof(RGB16));
 
-	const ColorCoeffs c = coeffs_for(spec);
+	// A cross-color-kind pass takes the color math from the YUV side.
+	// Two YUV buffers with different specs get the composed re-encode.
+	// Every other case needs no pass.
+	const bool cross = si.kind != di.kind;
+	const bool reencode = !cross && si.kind == ColorKind::YUV && src_spec != dst_spec;
+	const ColorCoeffs c =
+		coeffs_for(si.kind == ColorKind::YUV ? src_spec : dst_spec);
+	const ReencodeCoeffs rc = reencode_coeffs_for(src_spec, dst_spec);
+
 	for (size_t by = by_start; by < by_end; by += bh) {
 		si.unpack(norm.data(), src, by, bh, W);
-		if (si.kind != di.kind) {
-			const size_t n = bh * W;
+		const size_t n = bh * W;
+		if (cross) {
 			if (si.kind == ColorKind::RGB)
 				norm_rgb_to_yuv(norm.data(), n, c);
 			else
 				norm_yuv_to_rgb(norm.data(), n, c);
+		} else if (reencode) {
+			norm_yuv_to_yuv(norm.data(), n, rc);
 		}
 		di.pack(dst, norm.data(), by, W);
 	}
@@ -179,8 +189,24 @@ void dispatch_convert(FormatId src_id, FormatId dst_id,
                       const pixpat_buffer* src, const pixpat_buffer* dst,
                       size_t W, size_t H,
                       size_t by_start, size_t by_end,
-                      ColorSpec spec)
+                      ColorSpec src_spec, ColorSpec dst_spec)
 {
+	const auto& si = s_format_info[size_t(src_id)];
+	const auto& di = s_format_info[size_t(dst_id)];
+
+	// The fused arms below carry an identity ColorXfm between two YUV
+	// pixel types. A re-encode is routed past them to the cold path.
+	if (si.kind == ColorKind::YUV && di.kind == ColorKind::YUV &&
+	    src_spec != dst_spec) {
+		run_norm(src_id, dst_id, src, dst, W, H, by_start, by_end,
+		         src_spec, dst_spec);
+		return;
+	}
+
+	// Every remaining case uses at most one spec: the YUV side's for a
+	// cross-color-kind conversion, none otherwise.
+	const ColorSpec spec = si.kind == ColorKind::YUV ? src_spec : dst_spec;
+
 #define CAPS(name) s_format_caps[size_t(FormatId::name)]
 #define X(name)                                                              \
 	if (try_hot_src<CAPS(name).hot_src, FormatId::name,                  \
@@ -195,7 +221,8 @@ void dispatch_convert(FormatId src_id, FormatId dst_id,
 #undef X
 #undef CAPS
 
-	run_norm(src_id, dst_id, src, dst, W, H, by_start, by_end, spec);
+	run_norm(src_id, dst_id, src, dst, W, H, by_start, by_end,
+	         src_spec, dst_spec);
 }
 
 } // namespace pixpat

@@ -117,6 +117,14 @@ int main()
 	dst.strides[0] = w * 8;
 	CHECK(pixpat_convert(&dst, &fb, nullptr) == 0);
 
+	// YUV to YUV across two color specs: a re-encode, not a repack.
+	std::vector<uint8_t> y601(w * h, 0), uv601(w * h / 2, 0);
+	pixpat_buffer nv12_601 = nv12;
+	nv12_601.planes[0] = y601.data();
+	nv12_601.planes[1] = uv601.data();
+	nv12_601.rec = PIXPAT_REC_BT601;
+	CHECK(pixpat_convert(&nv12_601, &nv12, nullptr) == 0);
+
 	// Error path: unknown format must return -1, not crash.
 	uint8_t dummy[4]{};
 	pixpat_buffer bad{};

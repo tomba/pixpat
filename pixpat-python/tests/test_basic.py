@@ -419,26 +419,158 @@ def test_draw_pattern_limited_range_rgb_raises():
         pixpat.draw_pattern(dst, 'smpte')
 
 
-def test_convert_yuv_to_yuv_differing_specs_raises():
-    """A YUV to YUV conversion repacks the samples, so both sides must
-    agree on the spec."""
+def _y8_reencode(src_range, dst_range):
+    """Convert a Y8 row that holds every 8-bit code to Y8 in another
+    range."""
+    w, h = 256, 2
+    src = bytes(range(256)) * h
+    dst = bytearray(w * h)
+    pixpat.convert(
+        pixpat.Buffer([dst], 'Y8', w, h, [w], color_range=dst_range),
+        pixpat.Buffer([src], 'Y8', w, h, [w], color_range=src_range),
+    )
+    return list(dst[:w])
+
+
+def test_convert_y8_limited_to_full_range():
+    """Limited to full maps [16, 235] onto [0, 255]. Codes outside the
+    limited range clamp."""
+    m = _y8_reencode(pixpat.Range.LIMITED, pixpat.Range.FULL)
+    assert m[16] == 0
+    assert m[235] == 255
+    assert m[128] == 130
+    assert m[0] == 0
+    assert m[255] == 255
+
+
+def test_convert_y8_full_to_limited_range():
+    """The other direction compresses [0, 255] into [16, 235]."""
+    m = _y8_reencode(pixpat.Range.FULL, pixpat.Range.LIMITED)
+    assert m[0] == 16
+    assert m[255] == 235
+
+
+def test_convert_yuv_reencode_roundtrip():
+    """Convert from the default spec to BT.709 / full range and back.
+    Both legs re-encode. The result is within one code value of the
+    original."""
     w, h = 64, 32
-    src = pixpat.Buffer(
-        [bytearray(w * h), bytearray(w * (h // 2))],
-        'NV12',
-        w,
-        h,
-        [w, w],
-        pixpat.Rec.BT709,
-        pixpat.Range.LIMITED,
+    y = bytearray(w * h)
+    uv = bytearray(w * (h // 2))
+    pixpat.draw_pattern(pixpat.Buffer([y, uv], 'NV12', w, h, [w, w]), 'kmstest')
+    wide = bytearray(w * h * 8)
+    pixpat.convert(
+        pixpat.Buffer([wide], 'AVUY16161616', w, h, [w * 8], pixpat.Rec.BT709, pixpat.Range.FULL),
+        pixpat.Buffer([y, uv], 'NV12', w, h, [w, w]),
     )
-    dst = pixpat.Buffer(
-        [bytearray(w * h * 2)], 'YUYV', w, h, [w * 2], pixpat.Rec.BT601, pixpat.Range.LIMITED
+    y_back = bytearray(w * h)
+    uv_back = bytearray(w * (h // 2))
+    pixpat.convert(
+        pixpat.Buffer([y_back, uv_back], 'NV12', w, h, [w, w]),
+        pixpat.Buffer([wide], 'AVUY16161616', w, h, [w * 8], pixpat.Rec.BT709, pixpat.Range.FULL),
     )
-    with pytest.raises(pixpat.PixpatError):
-        pixpat.convert(dst, src)
-    dst.rec = pixpat.Rec.BT709
-    pixpat.convert(dst, src)
+    assert all(abs(a - b) <= 1 for a, b in zip(y, y_back))
+    assert all(abs(a - b) <= 1 for a, b in zip(uv, uv_back))
+
+
+def test_convert_yuv_reencode_matches_two_step():
+    """The composed transform agrees with a decode to 16-bit RGB
+    followed by an encode. The source is 4:4:4 YUV encoded from RGB, so
+    every sample is in gamut and the two-step path never clamps."""
+    w, h = 64, 32
+    rgb = bytearray(w * h * 4)
+    pixpat.draw_pattern(pixpat.Buffer([rgb], 'XRGB8888', w, h, [w * 4]), 'kmstest')
+    src = bytearray(w * h * 8)
+    pixpat.convert(
+        pixpat.Buffer([src], 'AVUY16161616', w, h, [w * 8]),
+        pixpat.Buffer([rgb], 'XRGB8888', w, h, [w * 4]),
+    )
+
+    def yuv709_full(data):
+        return pixpat.Buffer(
+            [data], 'AVUY16161616', w, h, [w * 8], pixpat.Rec.BT709, pixpat.Range.FULL
+        )
+
+    direct = bytearray(w * h * 8)
+    pixpat.convert(yuv709_full(direct), pixpat.Buffer([src], 'AVUY16161616', w, h, [w * 8]))
+
+    mid = bytearray(w * h * 8)
+    pixpat.convert(
+        pixpat.Buffer([mid], 'ABGR16161616', w, h, [w * 8]),
+        pixpat.Buffer([src], 'AVUY16161616', w, h, [w * 8]),
+    )
+    two_step = bytearray(w * h * 8)
+    pixpat.convert(yuv709_full(two_step), pixpat.Buffer([mid], 'ABGR16161616', w, h, [w * 8]))
+
+    n = w * h * 4
+    a = struct.unpack(f'<{n}H', bytes(direct))
+    b = struct.unpack(f'<{n}H', bytes(two_step))
+    assert all(abs(p - q) <= 1 for p, q in zip(a, b))
+
+
+def test_convert_equal_yuv_specs_stay_a_repack():
+    """The same spec on both sides is a repack, whatever the spec is."""
+    w, h = 64, 32
+    y = bytearray(w * h)
+    uv = bytearray(w * (h // 2))
+    pixpat.draw_pattern(pixpat.Buffer([y, uv], 'NV12', w, h, [w, w]), 'kmstest')
+
+    def to_yuyv(rec, color_range):
+        dst = bytearray(w * h * 2)
+        pixpat.convert(
+            pixpat.Buffer([dst], 'YUYV', w, h, [w * 2], rec, color_range),
+            pixpat.Buffer([y, uv], 'NV12', w, h, [w, w], rec, color_range),
+        )
+        return bytes(dst)
+
+    assert to_yuyv(pixpat.Rec.BT709, pixpat.Range.LIMITED) == to_yuyv(
+        pixpat.Rec.DEFAULT, pixpat.Range.DEFAULT
+    )
+
+
+def test_convert_yuv_reencode_keeps_sub_black():
+    """A matrix change keeps the range, and nothing clamps to the RGB
+    gamut in between, so the sub-black PLUGE steps survive. The -2%
+    step is Y = 11 in 8 bits, below the limited-range black of 16. Its
+    chroma is neutral, so a matrix change does not alter its Y."""
+    w, h = 64, 32
+    y = bytearray(w * h)
+    uv = bytearray(w * (h // 2))
+    src = pixpat.Buffer([y, uv], 'NV12', w, h, [w, w], pixpat.Rec.BT709, pixpat.Range.LIMITED)
+    pixpat.draw_pattern(src, 'smpte')
+    y_out = bytearray(w * h)
+    uv_out = bytearray(w * (h // 2))
+    pixpat.convert(
+        pixpat.Buffer(
+            [y_out, uv_out], 'NV12', w, h, [w, w], pixpat.Rec.BT601, pixpat.Range.LIMITED
+        ),
+        src,
+    )
+    # The PLUGE occupies the last band of the pattern; the three above
+    # it take 7/12, 1/12 and 1/12 of the height.
+    pluge = (h * 7 // 12 + 2 * (h // 12)) * w
+    assert 11 in y[pluge:]
+    assert y_out[pluge:] == y[pluge:]
+
+
+def test_convert_yuv_reencode_thread_counts_agree():
+    """Stripes are independent: the re-encode gives the same bytes at
+    any worker count."""
+    w, h = 64, 32
+    y = bytearray(w * h)
+    uv = bytearray(w * (h // 2))
+    pixpat.draw_pattern(pixpat.Buffer([y, uv], 'NV12', w, h, [w, w]), 'kmstest')
+
+    def to_bt2020_full(num_threads):
+        dst = bytearray(w * h * 2)
+        pixpat.convert(
+            pixpat.Buffer([dst], 'YUYV', w, h, [w * 2], pixpat.Rec.BT2020, pixpat.Range.FULL),
+            pixpat.Buffer([y, uv], 'NV12', w, h, [w, w]),
+            num_threads=num_threads,
+        )
+        return bytes(dst)
+
+    assert to_bt2020_full(1) == to_bt2020_full(3)
 
 
 @pytest.mark.parametrize('field', ['rec', 'color_range'])

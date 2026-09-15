@@ -86,6 +86,7 @@ void dispatch_draw_pattern(FormatId id, const char* pattern_name,
 void dispatch_convert(FormatId src_id, FormatId dst_id,
                       const pixpat_buffer* src, const pixpat_buffer* dst,
                       size_t W, size_t H,
-                      size_t by_start, size_t by_end, ColorSpec spec);
+                      size_t by_start, size_t by_end,
+                      ColorSpec src_spec, ColorSpec dst_spec);
 
 } // namespace pixpat

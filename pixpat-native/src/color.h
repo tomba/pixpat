@@ -95,6 +95,66 @@ constexpr ColorCoeffs coeffs_for(ColorSpec spec) noexcept
 	}
 }
 
+// Re-encoding between two YUV color specs. The decode with the source
+// spec and the encode with the destination spec are both affine maps
+// on the normalized components. Their composition is one 3x3 matrix
+// plus an offset. The composition is applied in one step: the pixel is
+// rounded once and never becomes RGB. Chaining the two cross-kind
+// passes instead would round twice and clamp to the RGB gamut in
+// between. Without that clamp a sub-black or super-white sample, such
+// as a PLUGE step of the SMPTE bars, keeps its value when the
+// destination range has room for it.
+struct ReencodeCoeffs {
+	float m[3][3];
+	float off[3];
+	float norm_scale, norm_inv_scale;
+};
+
+// The composition is recovered by evaluating decode-then-encode,
+// without a clamp, on the origin and the three unit vectors. The
+// offset is the image of the origin. Column j is the image of unit
+// vector j minus the offset. The derivation runs in double, and the
+// result is stored as float like every other coefficient here.
+inline ReencodeCoeffs reencode_coeffs_for(ColorSpec src, ColorSpec dst) noexcept
+{
+	const ColorCoeffs cs = coeffs_for(src);
+	const ColorCoeffs cd = coeffs_for(dst);
+
+	constexpr double basis[4][3] = {
+		{ 0.0, 0.0, 0.0 },
+		{ 1.0, 0.0, 0.0 },
+		{ 0.0, 1.0, 0.0 },
+		{ 0.0, 0.0, 1.0 },
+	};
+	double img[4][3];
+
+	for (size_t k = 0; k < 4; ++k) {
+		const double yp = (basis[k][0] - cs.y_offset) * cs.y_inv;
+		const double u  = (basis[k][1] - cs.c_offset) * cs.c_inv;
+		const double v  = (basis[k][2] - cs.c_offset) * cs.c_inv;
+
+		const double r = yp + cs.ru * v;
+		const double g = yp + cs.gu * u + cs.gv * v;
+		const double b = yp + cs.bv * u;
+
+		const double yo = cd.kr * r + cd.kg * g + cd.kb * b;
+
+		img[k][0] = yo * cd.y_scale + cd.y_offset;
+		img[k][1] = (b - yo) * cd.u_factor * cd.c_scale + cd.c_offset;
+		img[k][2] = (r - yo) * cd.v_factor * cd.c_scale + cd.c_offset;
+	}
+
+	ReencodeCoeffs c{};
+	for (size_t i = 0; i < 3; ++i) {
+		c.off[i] = float(img[0][i]);
+		for (size_t j = 0; j < 3; ++j)
+			c.m[i][j] = float(img[j + 1][i] - img[0][i]);
+	}
+	c.norm_scale     = float(kNormMax);
+	c.norm_inv_scale = 1.0f / c.norm_scale;
+	return c;
+}
+
 template <typename SrcPix, typename DstPix>
 struct ColorXfm;
 
@@ -194,6 +254,38 @@ inline void norm_yuv_to_rgb(uint8_t* buf, size_t n, const ColorCoeffs& c) noexce
 		std::memcpy(&yuv, buf + i * sizeof(YUV16), sizeof(YUV16));
 		RGB16 rgb = ColorXfm<YUV16, RGB16>::apply(yuv, c);
 		std::memcpy(buf + i * sizeof(RGB16), &rgb, sizeof(RGB16));
+	}
+}
+
+// In-place re-encode of the normalized line buffer between two YUV
+// specs: out = M * (y, u, v) + off on the normalized components. 'a'
+// passes through unchanged, as in every same-color-kind conversion.
+inline void norm_yuv_to_yuv(uint8_t* buf, size_t n, const ReencodeCoeffs& c) noexcept
+{
+	for (size_t i = 0; i < n; ++i) {
+		YUV16 p;
+		std::memcpy(&p, buf + i * sizeof(YUV16), sizeof(YUV16));
+
+		const float y = float(p.y) * c.norm_inv_scale;
+		const float u = float(p.u) * c.norm_inv_scale;
+		const float v = float(p.v) * c.norm_inv_scale;
+
+		// min/max so it vectorizes; std::clamp can defeat that,
+		// as in ColorXfm above.
+		auto pack = [&](const float m[3], float off) -> uint16_t {
+				    float x = m[0] * y + m[1] * u + m[2] * v + off;
+				    x = x * c.norm_scale + 0.5f;
+				    x = std::min(std::max(x, 0.0f), c.norm_scale);
+				    return uint16_t(x);
+			    };
+
+		const YUV16 out{
+			pack(c.m[0], c.off[0]),
+			pack(c.m[1], c.off[1]),
+			pack(c.m[2], c.off[2]),
+			p.a,
+		};
+		std::memcpy(buf + i * sizeof(YUV16), &out, sizeof(YUV16));
 	}
 }
 

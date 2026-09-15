@@ -19,7 +19,8 @@ extern "C" {
  * Every pixpat_buffer states the color spec of the data it holds:
  * primaries, transfer function, YCbCr matrix and quantization range.
  * pixpat decodes a source with the source's spec and encodes a
- * destination with the destination's spec.
+ * destination with the destination's spec. A conversion between two
+ * YUV buffers with different specs re-encodes the samples.
  *
  * Format names follow the convention used by kms++ and pixutils
  * (e.g. "XRGB8888", "NV12", "YUYV") — not the DRM/V4L2 four-character
@@ -275,11 +276,17 @@ typedef struct {
  * Convert pixel data from src into dst. Both buffers must have matching
  * width and height.
  *
- * Cross-color-kind conversions (RGB <-> YUV) take the color math from
- * the YUV buffer's spec, the source's or the destination's. RGB to RGB
- * needs no color math. YUV to YUV repacks the samples, so both buffers
- * must carry the same spec; converting between two YUV buffers whose
- * rec or range differ is not supported and fails.
+ * A cross-color-kind conversion (RGB <-> YUV) uses the color spec of
+ * the YUV buffer, whether it is the source or the destination. RGB to
+ * RGB needs no color math. YUV to YUV with the same spec on both sides
+ * repacks the samples unchanged.
+ *
+ * YUV to YUV with different rec or range re-encodes the samples. The
+ * decode with the source spec and the encode with the destination spec
+ * are composed into one matrix and offset, applied once per pixel.
+ * Nothing clamps the intermediate values to the RGB gamut. A sample
+ * outside the nominal range, such as a sub-black or super-white PLUGE
+ * step, keeps its value if the destination range has room for it.
  *
  * Bayer sources are decoded with a 3x3 bilinear demosaic.
  *
@@ -289,8 +296,7 @@ typedef struct {
  *
  * Returns 0 on success, -1 on failure — typically a NULL buffer, an
  * unknown format name, dimensions that differ between the two buffers,
- * two YUV buffers whose specs differ, or a color spec that is not valid
- * for one of the buffers.
+ * or a color spec that is not valid for one of the buffers.
  */
 int pixpat_convert(const pixpat_buffer* dst,
                    const pixpat_buffer* src,

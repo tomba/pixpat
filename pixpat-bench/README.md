@@ -205,6 +205,7 @@ returns a non-zero rc rather than silently agreeing on a wrong shape.
 | `coverage` | destination shape, once per sink (self-check) |
 | `convert-breadth` | every (src, dst) pair at 96×32, one thread, one spec per kind pair |
 | `convert-depth` | one format per I/O shape family × 3 sizes × every rec/range × 1/4/16 threads |
+| `convert-reencode` | YUV to YUV across two colour specs: every ordered pair of 5 YUV formats × 4 spec pairs (ABI 2) |
 | `patterns` | every pattern into every sink; params-parser cases on the depth subset |
 | `pattern-errors`, `convert-errors` | the rc of every rejected call |
 | `pads` | fat strides (tight + 16), single and multi thread |

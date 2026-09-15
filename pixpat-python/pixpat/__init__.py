@@ -421,10 +421,18 @@ def convert(
     files, numpy arrays with ``writeable=False``); ``dst.planes`` must
     be writable.
 
-    A conversion that crosses the RGB/YUV boundary takes the color math
-    from the YUV buffer's ``rec`` and ``color_range``, the source's or
-    the destination's. RGB to RGB needs no color math. YUV to YUV
-    repacks the samples, so both buffers must carry the same spec.
+    A conversion that crosses the RGB/YUV boundary uses the ``rec`` and
+    ``color_range`` of the YUV buffer, whether it is the source or the
+    destination. RGB to RGB needs no color math. YUV to YUV with the
+    same spec on both sides repacks the samples unchanged.
+
+    YUV to YUV with a different ``rec`` or ``color_range`` re-encodes
+    the samples. The decode with the source spec and the encode with
+    the destination spec are composed into one matrix and offset,
+    applied once per pixel. Nothing clamps the intermediate values to
+    the RGB gamut. A sample outside the nominal range, such as a
+    sub-black or super-white PLUGE step, keeps its value if the
+    destination range has room for it.
 
     Args:
         dst: Destination buffer.
@@ -444,9 +452,9 @@ def convert(
             unknown format name, a format disabled in the current build
             (or disabled in the requested direction), dimensions /
             strides incompatible with one of the formats, or a color
-            spec pixpat cannot serve: ``Range.LIMITED`` on an RGB or
-            raw buffer, two YUV buffers whose ``rec`` or
-            ``color_range`` differ, or a value outside the enums.
+            spec that is not valid for one of the buffers:
+            ``Range.LIMITED`` on an RGB or raw buffer, or a value
+            outside the enums.
 
     Example:
         Cross-color-kind, multi-plane on both sides — paint an NV12
