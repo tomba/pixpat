@@ -161,6 +161,14 @@ meson setup build
 meson compile -C build
 ```
 
+Meson uses `c++` unless `CXX` is set, which on most distros means gcc.
+clang produces faster conversion code (see [Compiler](#compiler)), and
+meson never looks at versioned names such as `clang++-20` on its own:
+
+```sh
+CXX=clang++-20 meson setup build
+```
+
 This produces `build/libpixpat.so` (and `.a`), the public header at
 `pixpat-native/inc/pixpat/pixpat.h`, and a `pixpat.pc` pkg-config
 file. To install system-wide:
@@ -215,7 +223,10 @@ pip install .
 `setup.py` invokes meson during the wheel build (into a temporary
 directory), copies the resulting `.so` into the package, and stamps the
 wheel for the host architecture. Requires `meson`, `ninja`, and a C++
-compiler on the host.
+compiler on the host. The build uses the newest `clang++` found on
+`PATH`, versioned names such as `clang++-20` included, and falls back
+to meson's default, normally gcc. Set `CXX` to choose the compiler
+yourself. A cross build takes its compiler from the cross file.
 
 To cross-compile a wheel for another architecture, use the helper:
 

@@ -25,6 +25,13 @@ Only the repo-root build/ of the first workflow is persistent, and only the
 editable install consumes it. Wheel builds never reuse a meson dir; they are
 always clean.
 
+Compiler: meson's own search tries c++ first, which on most distros is gcc.
+clang produces faster conversion code, so a native wheel build picks the
+newest clang++ found on PATH (versioned names such as clang++-20 included)
+and passes it to meson as CXX, with the matching clang as CC. A CXX already
+set in the environment disables the probe. Cross builds take their
+compiler from the cross file.
+
 bdist_wheel: setuptools' default produces a `py3-none-any` (pure-Python) wheel
 when there's no compiled extension. We bundle a `.so` as package data, so we
 MUST tag the wheel for a specific platform — otherwise pip would
@@ -37,6 +44,7 @@ too.
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import tempfile
@@ -54,6 +62,63 @@ LIB_DIR = REPO_ROOT / 'pixpat-python' / 'pixpat' / '_lib'
 
 def _target_arch() -> str:
     return os.environ.get('PIXPAT_TARGET_ARCH') or platform.machine()
+
+
+_CLANG_NAME = re.compile(r'^clang\+\+(-\d+)?$')
+_CLANG_VERSION = re.compile(r'\bclang version (\d+)')
+
+
+def _newest_clang() -> str | None:
+    """Name of the newest clang++ on PATH, or None if there is none.
+
+    The version comes from --version rather than from the name: the
+    unversioned clang++ is the distro default and is often older than
+    the versioned ones installed next to it.
+    """
+    candidates: dict[str, Path] = {}
+    for d in os.environ.get('PATH', '').split(os.pathsep):
+        try:
+            names = os.listdir(d or '.')
+        except OSError:
+            continue
+        for name in names:
+            if name in candidates or not _CLANG_NAME.match(name):
+                continue
+            path = Path(d or '.') / name
+            if path.is_file() and os.access(path, os.X_OK):
+                candidates[name] = path
+
+    best: tuple[int, str] | None = None
+    for name, path in candidates.items():
+        try:
+            out = subprocess.run(
+                [str(path), '--version'], capture_output=True, text=True, timeout=30, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        m = _CLANG_VERSION.search(out.stdout)
+        if m is None:
+            continue
+        major = int(m.group(1))
+        if best is None or major > best[0]:
+            best = (major, name)
+    return best[1] if best else None
+
+
+def _native_build_env() -> dict[str, str]:
+    """Environment for meson: the caller's, plus CXX/CC when the probe finds clang."""
+    env = os.environ.copy()
+    if 'CXX' in env:
+        return env
+    cxx = _newest_clang()
+    if cxx is None:
+        return env
+    env['CXX'] = cxx
+    cc = cxx.replace('clang++', 'clang', 1)
+    if 'CC' not in env and shutil.which(cc):
+        env['CC'] = cc
+    print(f'pixpat: building with {cxx}; set CXX to choose another compiler')
+    return env
 
 
 def _wheel_build_root() -> Path:
@@ -109,7 +174,10 @@ class MesonBuildPy(build_py):
     def _build_native(self):
         arch = _target_arch()
         cross_args = []
-        if arch != platform.machine():
+        env = os.environ.copy()
+        if arch == platform.machine():
+            env = _native_build_env()
+        else:
             cross_file = REPO_ROOT / 'pixpat-native' / 'cross' / f'{arch}-linux-gnu.txt'
             if not cross_file.exists():
                 raise SystemExit(f'no cross-file for {arch}: {cross_file}')
@@ -127,8 +195,11 @@ class MesonBuildPy(build_py):
             subprocess.check_call(
                 ['meson', 'setup', str(meson_dir), '--buildtype=release', *cross_args],
                 cwd=REPO_ROOT,
+                env=env,
             )
-            subprocess.check_call(['meson', 'compile', '-C', str(meson_dir)], cwd=REPO_ROOT)
+            subprocess.check_call(
+                ['meson', 'compile', '-C', str(meson_dir)], cwd=REPO_ROOT, env=env
+            )
 
             out_dir = Path(self.build_lib) / 'pixpat' / '_lib'
             out_dir.mkdir(parents=True, exist_ok=True)
