@@ -23,6 +23,15 @@ the library, costs nothing.
 Python ≥ 3.10, standard library only; `meson`/`ninja` for the build,
 `strip` (binutils) for the stripped size.
 
+pixpat has two ABIs, distinguished by the library's SONAME.
+`libpixpat.so.1` carries the colour spec in the two opts structs, one
+spec per call. `libpixpat.so.2` carries it on `pixpat_buffer`. pixbench
+supports both and builds the structs of the ABI a library declares, so
+commits from both sides of the break can be measured and compared. A
+check that only ABI 2 can express is skipped on an ABI 1 library, and a
+comparison of two libraries skips it when either library is ABI 1. The
+fingerprint manifest records the ABI of the library.
+
 ## Commands
 
 ```
@@ -86,7 +95,8 @@ seed).
 
 `--size WxH` (1920x1080), `--threads N[,N]` (1), `--rec`/`--range`
 (BT709/LIMITED), `--iters` (10) timed calls per round, `--rounds` (3)
-passes over the libraries, `--warmup` (2). The record keeps the minimum
+passes over the libraries, `--warmup` (2). `--rec` and `--range` are
+the spec of the YUV-kind buffers of a case. The record keeps the minimum
 and the median over all samples. `--cpu 6` (or `PIXBENCH_CPU=6`) pins
 the process; on a hybrid part pick a P-core, and pin to a set (`6-9`)
 when timing `--threads 4`. The pinning and the CPU model go into the
@@ -198,7 +208,7 @@ returns a non-zero rc rather than silently agreeing on a wrong shape.
 | `patterns` | every pattern into every sink; params-parser cases on the depth subset |
 | `pattern-errors`, `convert-errors` | the rc of every rejected call |
 | `pads` | fat strides (tight + 16), single and multi thread |
-| `spec-fallback` | out-of-range rec/range produce the BT601/limited bytes (self-check) |
+| `spec-fallback` | the default spec produces the BT601/limited bytes; under ABI 1 the out-of-range values do (self-check) |
 
 `--tier breadth` drops `convert-depth`, `pads` and the params cases
 (~11k checks instead of ~39k; the full matrix is ~3 s per library

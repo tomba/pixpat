@@ -10,7 +10,6 @@ noise picture).
 from __future__ import annotations
 
 import argparse
-import ctypes
 import gc
 import os
 import random
@@ -19,9 +18,9 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .abi import ConvertOpts, Lib, PatternOpts
+from .abi import RANGE_NAMES, REC_NAMES, Lib
 from .cases import Case
-from .formats import RANGE_NAMES, REC_NAMES, aligned, make_frame
+from .formats import aligned, make_frame
 
 
 @dataclass(frozen=True)
@@ -88,13 +87,11 @@ def pin(cpus: tuple[int, ...] | None) -> None:
         os.sched_setaffinity(0, set(cpus))
 
 
-def _call(case: Case, src, dst, opts) -> Callable[[Lib], int]:
+def _call(lib: Lib, case: Case, src, dst, threads: int, spec) -> Callable[[], int]:
     if case.kind == 'convert':
-        return lambda lib: lib.convert(
-            ctypes.byref(dst.buf), ctypes.byref(src.buf), ctypes.byref(opts)
-        )
+        return lib.convert_call(dst, src, threads=threads, spec=spec)
     pattern = case.src.encode('ascii')
-    return lambda lib: lib.draw_pattern(ctypes.byref(dst.buf), pattern, ctypes.byref(opts))
+    return lib.pattern_call(dst, pattern, threads=threads, spec=spec, params=case.params)
 
 
 def run(
@@ -119,18 +116,12 @@ def run(
             src = make_frame(case.src, w, h, fill=random.Random(repr((opts.seed, case.name))))
         dst = make_frame(case.dst, w, h)
         for threads in opts.threads:
-            if case.kind == 'convert':
-                copts = ConvertOpts(rec=opts.rec, range=opts.rng, num_threads=threads)
-            else:
-                copts = PatternOpts(
-                    rec=opts.rec, range=opts.rng, num_threads=threads, params=case.params
-                )
-            call = _call(case, src, dst, copts)
+            calls = [_call(lib, case, src, dst, threads, (opts.rec, opts.rng)) for lib in libs]
             samples: dict[int, list[int]] = {}
             for i, lib in enumerate(libs):
-                rc = call(lib)
+                rc = calls[i]()
                 for _ in range(opts.warmup - 1):
-                    rc = call(lib)
+                    rc = calls[i]()
                 if rc != 0:
                     notes.append(f'{case.name} t={threads}: {lib.path.name} rc={rc}, skipped')
                     continue
@@ -138,13 +129,13 @@ def run(
             gc.disable()
             try:
                 for _ in range(opts.rounds):
-                    for i, lib in enumerate(libs):
+                    for i, call in enumerate(calls):
                         if i not in samples:
                             continue
                         out = samples[i]
                         for _ in range(opts.iters):
                             t0 = time.perf_counter_ns()
-                            call(lib)
+                            call()
                             out.append(time.perf_counter_ns() - t0)
             finally:
                 gc.enable()

@@ -20,11 +20,9 @@ exercise every rec/range combination).
 
 from __future__ import annotations
 
-import ctypes
 import random
-from dataclasses import dataclass
 
-from .abi import Buffer, ConvertOpts, Lib, PatternOpts
+from .abi import Frame, Lib
 
 # The CSI-2 packed Bayer plane shape, shared by the four phases.
 _CSI2_10P_M = [
@@ -422,8 +420,6 @@ DEPTH = [
 
 RECS = [0, 1, 2]  # BT601, BT709, BT2020
 RANGES = [0, 1]  # limited, full
-REC_NAMES = ('BT601', 'BT709', 'BT2020')
-RANGE_NAMES = ('LIMITED', 'FULL')
 
 
 def kind(fmt: str) -> str:
@@ -489,52 +485,32 @@ def aligned(fmt, w, h) -> bool:
     )
 
 
-@dataclass
-class Frame:
-    """A pixpat buffer plus the storage its plane pointers reference."""
-
-    buf: Buffer
-    planes: list[tuple[bytearray, ctypes.Array]]
-
-    def bytes(self) -> list[bytes]:
-        return [bytes(d) for d, _ in self.planes]
-
-
 def make_frame(fmt, w, h, pad=0, fill: random.Random | None = None, prefill=0) -> Frame:
     """A tight frame (stride = min + pad), zero/prefilled or random."""
-    geo = geometry(fmt, w, h)
+    strides = []
     planes = []
-    buf = Buffer()
-    buf.format = fmt.encode('ascii')
-    buf.width = w
-    buf.height = h
-    buf.num_planes = len(geo)
-    for i, (min_stride, rows) in enumerate(geo):
+    for min_stride, rows in geometry(fmt, w, h):
         stride = min_stride + pad
         data = bytearray([prefill]) * (stride * rows)
         if fill is not None:
             data[:] = fill.randbytes(len(data))
-        arr = (ctypes.c_ubyte * len(data)).from_buffer(data)
-        planes.append((data, arr))
-        buf.planes[i] = ctypes.addressof(arr)
-        buf.strides[i] = stride
-    return Frame(buf, planes)
+        strides.append(stride)
+        planes.append(data)
+    return Frame(fmt, kind(fmt), w, h, strides, planes)
 
 
-def run_convert(lib: Lib, src_fmt, dst_fmt, w, h, rec, rng, threads, seed, pad=0, prefill=0):
+def run_convert(lib: Lib, src_fmt, dst_fmt, w, h, spec, threads, seed, pad=0, prefill=0):
     """Returns (rc, [dst plane bytes]). The source fill is a function
     of `seed` only, so two libraries see identical input."""
     fill = random.Random(repr(seed))
     src = make_frame(src_fmt, w, h, pad=pad, fill=fill)
     dst = make_frame(dst_fmt, w, h, pad=pad, prefill=prefill)
-    opts = ConvertOpts(rec=rec, range=rng, num_threads=threads)
-    rc = lib.convert(ctypes.byref(dst.buf), ctypes.byref(src.buf), ctypes.byref(opts))
+    rc = lib.convert_call(dst, src, threads=threads, spec=spec)()
     return rc, dst.bytes()
 
 
-def run_pattern(lib: Lib, pattern: bytes | None, dst_fmt, w, h, rec, rng, threads, params):
+def run_pattern(lib: Lib, pattern: bytes | None, dst_fmt, w, h, spec, threads, params):
     """Returns (rc, [dst plane bytes])."""
     dst = make_frame(dst_fmt, w, h)
-    opts = PatternOpts(rec=rec, range=rng, num_threads=threads, params=params)
-    rc = lib.draw_pattern(ctypes.byref(dst.buf), pattern, ctypes.byref(opts))
+    rc = lib.pattern_call(dst, pattern, threads=threads, spec=spec, params=params)()
     return rc, dst.bytes()

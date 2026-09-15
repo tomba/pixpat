@@ -32,7 +32,7 @@ import struct
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-from .abi import Buffer, ConvertOpts, Lib
+from .abi import Lib, Spec
 from .cases import Case, Filter
 from .formats import DEPTH, FORMATS, RANGES, RECS, kind, make_frame, run_convert, run_pattern
 from .util import file_sha256, sha256_text
@@ -45,6 +45,7 @@ class Check:
     group: str
     label: str
     run: Callable[[Lib], Result]
+    abi: int = 1  # the oldest ABI that can express the check
 
 
 GROUPS = (
@@ -119,8 +120,6 @@ PATTERN_ERRORS: list[tuple[str, bytes, bytes | None]] = [
     ('vbar-bad-width', b'vbar', b'pos=0,width=oops'),
 ]
 
-_DEFAULT_OPTS = ConvertOpts(0, 0, 0)
-
 
 def _simple_convert(
     lib: Lib,
@@ -128,38 +127,71 @@ def _simple_convert(
     dst_fmt='NV12',
     w=96,
     h=32,
-    opts: ConvertOpts | None = _DEFAULT_OPTS,
+    threads=0,
+    spec=(0, 0),
+    null_opts=False,
     dst_wh=None,
+    **buffer_specs,
 ) -> int:
     src = make_frame(src_fmt, w, h, fill=random.Random(1))
     dw, dh = dst_wh or (w, h)
     dst = make_frame(dst_fmt, dw, dh)
-    optr = ctypes.byref(opts) if opts is not None else None
-    return lib.convert(ctypes.byref(dst.buf), ctypes.byref(src.buf), optr)
+    return lib.convert_call(
+        dst, src, threads=threads, spec=spec, null_opts=null_opts, **buffer_specs
+    )()
 
 
 def _unknown_src(lib: Lib) -> int:
-    dst = make_frame('NV12', 96, 32)
-    src = Buffer()
+    dst = lib.buffer(make_frame('NV12', 96, 32))
+    src = lib.abi.Buffer()
     src.format = b'NOT_A_FORMAT'
     src.width = 96
     src.height = 32
     src.num_planes = 1
-    return lib.convert(ctypes.byref(dst.buf), ctypes.byref(src), None)
+    return lib.convert(ctypes.byref(dst), ctypes.byref(src), None)
 
 
-CONVERT_ERRORS: list[tuple[str, Callable[[Lib], int]]] = [
-    ('unknown-src', _unknown_src),
-    ('null-opts-ok', lambda lib: _simple_convert(lib, opts=None)),
-    ('misaligned-nv12', lambda lib: _simple_convert(lib, 'XRGB8888', 'NV12', 97, 31)),
-    ('odd-width-yuyv', lambda lib: _simple_convert(lib, 'XRGB8888', 'YUYV', 97, 32)),
+def _colorimetry_rejected(field: str) -> Callable[[Lib], int]:
+    """A non-default primaries or xfer on a buffer fails the call.
+    Neither is implemented; the fields exist so that they can be added
+    without an ABI change."""
+
+    def run(lib: Lib) -> int:
+        src = lib.buffer(make_frame('XRGB8888', 96, 32, fill=random.Random(1)))
+        dst = lib.buffer(make_frame('NV12', 96, 32))
+        setattr(src, field, 1)
+        opts = lib.convert_opts(1)
+        return lib.convert(ctypes.byref(dst), ctypes.byref(src), ctypes.byref(opts))
+
+    return run
+
+
+# (label, check, oldest ABI). An out-of-range spec behaves differently
+# in the two ABIs: ABI 1 falls back to BT601/limited, ABI 2 rejects the
+# buffer. The rc is recorded as it is, so the digest of that check
+# differs across the break.
+CONVERT_ERRORS: list[tuple[str, Callable[[Lib], int], int]] = [
+    ('unknown-src', _unknown_src, 1),
+    ('null-opts-ok', lambda lib: _simple_convert(lib, null_opts=True), 1),
+    ('misaligned-nv12', lambda lib: _simple_convert(lib, 'XRGB8888', 'NV12', 97, 31), 1),
+    ('odd-width-yuyv', lambda lib: _simple_convert(lib, 'XRGB8888', 'YUYV', 97, 32), 1),
     (
         'dims-differ',
         lambda lib: _simple_convert(lib, 'XRGB8888', 'XRGB8888', 96, 32, dst_wh=(96, 16)),
+        1,
     ),
-    ('neg-threads', lambda lib: _simple_convert(lib, opts=ConvertOpts(0, 0, -1))),
-    ('rec-out-of-range', lambda lib: _simple_convert(lib, opts=ConvertOpts(5, 7, 1))),
-    ('zero-dim', lambda lib: _simple_convert(lib, 'XRGB8888', 'XRGB8888', 0, 0)),
+    ('neg-threads', lambda lib: _simple_convert(lib, threads=-1), 1),
+    ('rec-out-of-range', lambda lib: _simple_convert(lib, threads=1, spec=(5, 7)), 1),
+    ('zero-dim', lambda lib: _simple_convert(lib, 'XRGB8888', 'XRGB8888', 0, 0), 1),
+    # ABI 2: the spec is a buffer property. Limited-range RGB is not
+    # modelled and is rejected. A rec on an RGB buffer is ignored. The
+    # colorimetry fields accept only the default.
+    ('limited-rgb', lambda lib: _simple_convert(lib, threads=1, src_spec=(0, 0)), 2),
+    ('rec-on-rgb-ok', lambda lib: _simple_convert(lib, threads=1, src_spec=(1, 1)), 2),
+    ('bad-rec', lambda lib: _simple_convert(lib, threads=1, dst_spec=(5, 0)), 2),
+    ('bad-range', lambda lib: _simple_convert(lib, threads=1, dst_spec=(0, 7)), 2),
+    ('primaries-rejected', _colorimetry_rejected('primaries'), 2),
+    ('xfer-rejected', _colorimetry_rejected('xfer'), 2),
 ]
 
 
@@ -188,10 +220,10 @@ def _coverage(src: str, dst: str, seed: int) -> Callable[[Lib], Result]:
 
     def run(lib: Lib) -> Result:
         s = (seed, src, dst, 96, 32, 0, 0)
-        rc, out = run_convert(lib, src, dst, 96, 32, 0, 0, 1, s)
+        rc, out = run_convert(lib, src, dst, 96, 32, (0, 0), 1, s)
         if rc != 0:
             return rc, []
-        _, out_ff = run_convert(lib, src, dst, 96, 32, 0, 0, 1, s, prefill=0xFF)
+        _, out_ff = run_convert(lib, src, dst, 96, 32, (0, 0), 1, s, prefill=0xFF)
         return 0, [b'ok' if out == out_ff else b'differs']
 
     return run
@@ -206,7 +238,7 @@ def _conv(group, src, dst, w, h, rec, rng, threads, seed, pad=0) -> Check:
     return Check(
         group,
         label,
-        lambda lib: run_convert(lib, src, dst, w, h, rec, rng, threads, s, pad=pad),
+        lambda lib: run_convert(lib, src, dst, w, h, (rec, rng), threads, s, pad=pad),
     )
 
 
@@ -217,15 +249,21 @@ def _pat(pattern, params, dst, w, h, rec, rng, threads) -> Check:
     return Check(
         'patterns',
         label,
-        lambda lib: run_pattern(lib, pattern, dst, w, h, rec, rng, threads, params),
+        lambda lib: run_pattern(lib, pattern, dst, w, h, (rec, rng), threads, params),
     )
 
 
+def _default_spec(lib: Lib) -> Spec:
+    """The spec that must mean BT601/limited: out-of-range values
+    under ABI 1 (they fall back), DEFAULT under ABI 2."""
+    return (5, 7) if lib.abi.version == 1 else None
+
+
 def _spec_fallback(lib: Lib) -> Result:
-    """Out-of-range rec/range must not only succeed, but produce the
+    """The default spec must not only succeed, but produce the
     BT601/limited result."""
-    rc_a, out_a = run_convert(lib, 'XRGB8888', 'NV12', 96, 32, 5, 7, 1, (2,))
-    rc_b, out_b = run_convert(lib, 'XRGB8888', 'NV12', 96, 32, 0, 0, 1, (2,))
+    rc_a, out_a = run_convert(lib, 'XRGB8888', 'NV12', 96, 32, _default_spec(lib), 1, (2,))
+    rc_b, out_b = run_convert(lib, 'XRGB8888', 'NV12', 96, 32, (0, 0), 1, (2,))
     ok = rc_a == rc_b == 0 and out_a == out_b
     return (0 if ok else 1), [b'ok' if ok else b'differs']
 
@@ -292,7 +330,7 @@ def checks(filt: Filter, tier: str = 'full', seed: int = 1) -> Iterator[Check]:
             'pattern-errors',
             label,
             lambda lib, p=pattern, q=params: (
-                run_pattern(lib, p, 'XRGB8888', 96, 32, 0, 0, 1, q)[0],
+                run_pattern(lib, p, 'XRGB8888', 96, 32, (0, 0), 1, q)[0],
                 [],
             ),
         )
@@ -307,13 +345,13 @@ def checks(filt: Filter, tier: str = 'full', seed: int = 1) -> Iterator[Check]:
                     yield _conv('pads', src, dst, 96, 32, 0, 0, threads, seed, pad=16)
 
     # --- error-path parity
-    for label, fn in CONVERT_ERRORS:
-        yield Check('convert-errors', label, lambda lib, fn=fn: (fn(lib), []))
+    for label, fn, abi in CONVERT_ERRORS:
+        yield Check('convert-errors', label, lambda lib, fn=fn: (fn(lib), []), abi)
 
     yield Check(
         'spec-fallback',
         'out',
-        lambda lib: run_convert(lib, 'XRGB8888', 'NV12', 96, 32, 5, 7, 1, (2,)),
+        lambda lib: run_convert(lib, 'XRGB8888', 'NV12', 96, 32, _default_spec(lib), 1, (2,)),
     )
     yield Check('spec-fallback', 'matches-bt601', _spec_fallback)
 
@@ -337,6 +375,8 @@ def fingerprint(lib: Lib, filt: Filter, tier: str = 'full', seed: int = 1) -> di
     groups: dict[str, dict[str, str]] = {}
     self_check_failures: list[str] = []
     for chk in checks(filt, tier, seed):
+        if chk.abi > lib.abi.version:
+            continue
         res = chk.run(lib)
         groups.setdefault(chk.group, {})[chk.label] = hash_result(res)
         if chk.group in SELF_CHECK_GROUPS and res[1] == [b'differs']:
@@ -350,7 +390,7 @@ def fingerprint(lib: Lib, filt: Filter, tier: str = 'full', seed: int = 1) -> di
     warnings = [f'{n}: not in the format table, untested' for n in catalog if n not in FORMATS]
     return {
         'schema': 1,
-        'lib': {'path': str(lib.path), 'sha256': file_sha256(lib.path)},
+        'lib': {'path': str(lib.path), 'sha256': file_sha256(lib.path), 'abi': lib.abi.version},
         'tier': tier,
         'filter': filt.describe(),
         'seed': seed,
@@ -461,6 +501,8 @@ def diff_libs(
             check(f'subset:fmt:{name}', not tst.supports(name), 'not in the format table')
 
     for chk in checks(filt, tier, seed):
+        if chk.abi > min(ref.abi.version, tst.abi.version):
+            continue
         a, b = chk.run(ref), chk.run(tst)
         check(f'{chk.group}:{chk.label}', a == b, '' if a == b else describe_diff(a, b))
     return n, failures
