@@ -11,9 +11,10 @@ namespace pixpat
 
 // BT.601 / BT.709 / BT.2020 × Limited / Full range, dispatched at
 // runtime via a small `ColorCoeffs` struct that the caller hoists out
-// of the per-pixel loop. The convert and pattern entry points compute
-// `coeffs_for(spec)` once before the stripe loop, then pass the
-// resulting struct into every `ColorXfm::apply()` in the inner loop.
+// of the per-pixel loop. coeffs_for() runs once per stripe, in
+// Converter::run() on the hot path and in run_norm() and
+// run_pattern_norm() on the cold path. The resulting struct is passed
+// into every ColorXfm::apply() in the inner loop.
 // This avoids per-pixel matrix branching and also the alternative of
 // a 6×-instantiated template (would push the hot pivot from 121 to
 // 726 `Converter` bodies). The coefficient values are loop-invariant

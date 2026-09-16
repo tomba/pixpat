@@ -359,13 +359,16 @@ supported names and their parameters is in
 [`pixpat-native/inc/pixpat/pixpat.h`](pixpat-native/inc/pixpat/pixpat.h).
 
 Dispatch is intentionally simple: every (pattern, sink) pair takes
-one normalized-pivot path. Per-pattern fill writes the normalized
-line buffer in the destination's color kind — folding the
-cross-color-kind `ColorXfm` into the per-pixel fill so that constant
-patterns collapse to `memset` under `-O3`. Per-sink pack encodes the
-line into the destination memory layout. Total cost is *O(N + M)*:
-adding a pattern is one fill specialization, adding a format is
-automatic.
+one normalized-pivot path. The per-pattern fill writes the normalized
+line buffer in the pattern's own color kind. A color pass over the
+buffer then converts it to the destination's kind, and the per-sink
+pack encodes the line into the destination memory layout. Total cost
+is *O(N + M)*: adding a pattern is one fill specialization, adding a
+format is automatic.
+
+A pattern may have both an RGB-native and a YUV-native variant, as
+`hbar` and `vbar` have. The sink's color kind picks the variant, and
+the color pass then has nothing to convert.
 
 The SMPTE pattern's pixel values are spec-defined in BT.709 /
 Limited. Other rec/range settings are accepted but produce
@@ -519,7 +522,7 @@ auto-vectorized. CI builds and tests under both gcc and clang; both
 work, but performance differs:
 
 - Under clang 18 (built with `-O3 -march=native`) the templated inner
-  loops vectorize cleanly, the normalized pixel stays register-resident,
-  and constant patterns collapse to `memset`.
+  loops vectorize cleanly and the normalized pixel stays
+  register-resident.
 - Under gcc 13 the same loops vectorize for some shapes but not others —
   RGB→RGB in particular drops considerably.
