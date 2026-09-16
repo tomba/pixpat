@@ -169,6 +169,42 @@ The Python `Buffer` accepts anything that supports the buffer protocol
 `memoryview`. Source buffers may be read-only; destination buffers
 must be writable.
 
+## Tools
+
+- `pixpat-conv`: convert a raw frame file, a PNG file or a test pattern
+  to a raw frame file or a PNG.
+
+The tool needs the `tools` extra, which adds pixutils (plane geometry)
+and Pillow (PNG):
+
+```sh
+pip install '.[tools]'
+pipx install 'pixpat[tools] @ git+https://github.com/tomba/pixpat.git'
+```
+
+`pixpat-conv [options] SRC DST` takes a raw frame file, a PNG file, `-`
+for stdin, or a pattern name (`smpte`, `kmstest`, ...; see
+`--list-patterns`) as the source, and a raw frame file, a PNG file, or
+`-` for stdout as the destination. Size and formats come from `--size
+WxH`, `--from FMT` and `--to FMT`, or are parsed from the file names
+when omitted, for example `frame-640x480-NV12.raw`. A name may also
+carry `bt601`/`bt709`/`bt2020` and `full`/`limited`, which describe
+that file. `--src-rec`, `--src-range`, `--dst-rec` and `--dst-range`
+set the same values. A side with no value takes the other side's
+value, so naming one side keeps the conversion a repack. Naming both
+sides with different values re-encodes the samples. An RGB or raw
+format has no spec. A raw file holds the planes back to back,
+tight unless `--src-stride` or `--dst-stride` says otherwise. A `.gz`
+file is decompressed on read and compressed on write.
+
+```sh
+pixpat-conv smpte smpte-1920x1080-nv12-bt709.raw
+pixpat-conv smpte-1920x1080-nv12-bt709.raw smpte.png
+pixpat-conv smpte-1920x1080-nv12-bt709.raw smpte-1920x1080-nv12-bt601.raw
+pixpat-conv --src-stride 2048 -f XRGB8888 -s 640x480 dump.raw dump-640x480-bgr888.raw
+pixpat-conv --dst-stride 4096 smpte smpte-1920x1080-xrgb8888.raw
+```
+
 ## Components
 
 - **`libpixpat`** — the C++ implementation, exposed through a small

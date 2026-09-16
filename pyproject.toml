@@ -20,11 +20,15 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ['pytest', 'numpy', 'pixutils @ git+https://github.com/tomba/pixutils.git']
-all = ['pixpat[dev]']
+tools = ['pixutils @ git+https://github.com/tomba/pixutils.git', 'Pillow']
+all = ['pixpat[dev,tools]']
+
+[project.scripts]
+pixpat-conv = 'pixpat.tools.conv:main'
 
 [tool.setuptools]
 package-dir = {'' = 'pixpat-python'}
-packages = ['pixpat']
+packages = ['pixpat', 'pixpat.tools']
 
 [tool.ruff]
 line-length = 100
