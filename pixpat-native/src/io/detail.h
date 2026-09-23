@@ -42,15 +42,26 @@ constexpr uint16_t encode_norm(unsigned bits, uint16_t norm) noexcept
 	return uint16_t(norm >> (16u - bits));
 }
 
-// Read one storage word from `p`. memcpy is uniform for tight and
-// non-tight (e.g. BGR888 24-bit) layouts; the optimizer folds it to a
-// single load when the size is constant.
+// Read one storage word from `p`. A word that fills its storage type is
+// one memcpy, which folds to a single load. A narrower word (BGR888:
+// 3 bytes in a uint32_t) is assembled byte by byte. A partial memcpy
+// into the zeroed word makes gcc store the bytes to the stack and
+// reload them as one word, which stalls store forwarding on every
+// pixel (BGR888 -> BGRA8888 about 12x slower than the byte form).
 template <typename Plane>
 inline typename Plane::storage_t load_word(const uint8_t* p) noexcept
 {
-	typename Plane::storage_t word{};
-	std::memcpy(&word, p, Plane::bytes_per_pixel);
-	return word;
+	using Storage = typename Plane::storage_t;
+	if constexpr (Plane::bytes_per_pixel == sizeof(Storage)) {
+		Storage word;
+		std::memcpy(&word, p, sizeof(Storage));
+		return word;
+	} else {
+		Storage word{};
+		for (size_t i = 0; i < Plane::bytes_per_pixel; ++i)
+			word |= Storage(p[i]) << (8 * i);
+		return word;
+	}
 }
 
 template <typename Plane>
