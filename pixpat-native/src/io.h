@@ -11,3 +11,4 @@
 #include "io/packed_yuv.h"
 #include "io/gray.h"
 #include "io/bayer.h"
+#include "io/pisp.h"

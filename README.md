@@ -82,6 +82,12 @@ a `pixpat_draw_pattern` target, a `pixpat_convert` source, and a
 - **Bayer unpacked** — `SRGGB` / `SBGGR` / `SGRBG` / `SGBRG` at
   8 / 10 / 12 / 16 bit. Reads use a bilinear demosaic.
 - **Bayer MIPI-packed** — the same four phases at 10P / 12P.
+- **PiSP compressed raw** — the Raspberry Pi 8 bit per pixel formats,
+  under their V4L2 names: `PISP_COMP1_` and `PISP_COMP2_` followed by
+  `RGGB` / `GRBG` / `GBRG` / `BGGR` / `MONO`. `COMP1` is the lossy
+  delta coding of compression mode 1 and `COMP2` the companding of
+  mode 2. A row is coded in blocks of 8 pixels. The black-level offset
+  is not modelled.
 
 ### Format names and byte order
 
@@ -584,6 +590,9 @@ format reuses one of these template shapes, plus its own `Layout`:
   demosaic; edges clamp.
 - **Bayer MIPI-packed** — the 10P / 12P byte layout, hand-rolled
   because the bit packing doesn't fit `Plane<Storage, Comp...>`.
+- **PiSP Bayer** and **PiSP mono** — the PiSP compressed raw
+  bitstream, 8 pixels per block, behind the same demosaic and gray
+  handling.
 
 Adding a new format usually means one of: writing a new `Layout` and
 reusing one of these templates verbatim; adding a new layout shape to

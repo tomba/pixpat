@@ -124,7 +124,7 @@ typedef enum {
  *                the horizontal subsampling factor (2 for NV12 /
  *                YUV420 / YUYV), and packed formats add a further
  *                multiple from their pixel-group size (e.g. 6 for
- *                P030, 4 for SBGGR10P).
+ *                P030, 4 for SBGGR10P, 8 for the PISP_COMP formats).
  *   height     - Image height in pixels. Vertically-subsampled formats
  *                (e.g. NV12, YUV420) require a multiple of the vertical
  *                subsampling factor.

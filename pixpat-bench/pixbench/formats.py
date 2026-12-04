@@ -33,6 +33,13 @@ _CSI2_10P_M = [
 ]
 _CSI2_12P_M = [('M', 12, 0, 4, 20), ('M', 12, 8, 4, 16)]
 
+# PiSP compressed raw: a block of 8 samples in 8 bytes. COMP2 really is
+# one companded byte per sample. COMP1 codes the even and the odd
+# samples in a 32-bit word each, which has no per-sample fields; it is
+# written with the same shape, and only the geometry is taken from it.
+_PISP_M = [('M', 8, 8 * i) for i in range(8)]
+_PISP_Y = [('Y', 8, 8 * i) for i in range(8)]
+
 FORMATS = {
     # --- RGB packed (pixpat-native/src/formats/rgb.h)
     'XRGB8888': ('rgb', 1, 1, [[('B', 8, 0), ('G', 8, 8), ('R', 8, 16), ('X', 8, 24)]]),
@@ -262,6 +269,17 @@ FORMATS = {
     'SBGGR12P': ('rgb', 1, 1, [_CSI2_12P_M]),
     'SGRBG12P': ('rgb', 1, 1, [_CSI2_12P_M]),
     'SGBRG12P': ('rgb', 1, 1, [_CSI2_12P_M]),
+    # --- PiSP compressed raw (formats/pisp.h + io/pisp.h)
+    'PISP_COMP1_RGGB': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP1_GRBG': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP1_GBRG': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP1_BGGR': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP1_MONO': ('yuv', 1, 1, [_PISP_Y]),
+    'PISP_COMP2_RGGB': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP2_GRBG': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP2_GBRG': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP2_BGGR': ('rgb', 1, 1, [_PISP_M]),
+    'PISP_COMP2_MONO': ('yuv', 1, 1, [_PISP_Y]),
 }
 
 # The I/O family of a format: which Source/Sink template pair the
@@ -369,6 +387,20 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
             'SGBRG12P',
         ),
     ),
+    'bayer-pisp': (
+        'PispBayer',
+        (
+            'PISP_COMP1_RGGB',
+            'PISP_COMP1_GRBG',
+            'PISP_COMP1_GBRG',
+            'PISP_COMP1_BGGR',
+            'PISP_COMP2_RGGB',
+            'PISP_COMP2_GRBG',
+            'PISP_COMP2_GBRG',
+            'PISP_COMP2_BGGR',
+        ),
+    ),
+    'gray-pisp': ('PispMono', ('PISP_COMP1_MONO', 'PISP_COMP2_MONO')),
 }
 
 FAMILY: dict[str, str] = {}
@@ -416,6 +448,9 @@ DEPTH = [
     'SGRBG16',  # Bayer, full-width samples
     'SGBRG10P',  # CSI-2 packed Bayer, 10-bit
     'SBGGR12P',  # CSI-2 packed Bayer, 12-bit
+    'PISP_COMP1_GRBG',  # PiSP compressed Bayer, delta-coded
+    'PISP_COMP2_RGGB',  # PiSP compressed Bayer, companded
+    'PISP_COMP1_MONO',  # PiSP compressed grayscale
 ]
 
 RECS = [0, 1, 2]  # BT601, BT709, BT2020

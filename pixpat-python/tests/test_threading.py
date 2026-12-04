@@ -11,8 +11,9 @@ every code path in the dispatcher is covered.
 import pixpat
 import pytest
 
-# Width must be divisible by 3 (T430/XYYY2101010 pack 3-per-32-bit), 4
-# (Bayer 10P packs 4 pixels per group), and 2 (h_sub).
+# Width must be divisible by 3 (T430/XYYY2101010 pack 3-per-32-bit), 8
+# (PiSP compressed raw codes 8 pixels per block; Bayer 10P packs 4 per
+# group), and 2 (h_sub).
 # Height must be divisible by 2 (v_sub for 4:2:0 formats).
 #
 # Two sizes: a small one for fast format-coverage parametrization, and
@@ -84,6 +85,9 @@ def _alloc(fmt, w, h):
     if fmt.endswith('12P'):
         s = (w // 2) * 3
         return [bytearray(s * h)], [s]
+    # PiSP compressed raw: 8 pixels in 8 bytes.
+    if fmt.startswith('PISP_'):
+        return [bytearray(w * h)], [w]
     # Plain Bayer
     if fmt.startswith('S') and fmt[-1] == '8':
         return [bytearray(w * h)], [w]
@@ -122,6 +126,8 @@ DRAW_FORMATS = [
     'SRGGB10',  # Bayer_Writer
     'SRGGB10P',  # BayerPacked_Writer
     'SRGGB12P',  # BayerPacked_Writer
+    'PISP_COMP1_GRBG',  # PispBayer_Writer, delta-coded
+    'PISP_COMP2_MONO',  # PispMono_Writer, companded
 ]
 
 # Convert sources: same minus Bayer (Bayer formats have no read path).
