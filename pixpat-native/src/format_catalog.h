@@ -125,16 +125,16 @@ namespace pixpat
 	X(SBGGR12P)           \
 	X(SGRBG12P)           \
 	X(SGBRG12P)           \
-	X(PISP_COMP1_RGGB)    \
-	X(PISP_COMP1_GRBG)    \
-	X(PISP_COMP1_GBRG)    \
-	X(PISP_COMP1_BGGR)    \
-	X(PISP_COMP1_MONO)    \
-	X(PISP_COMP2_RGGB)    \
-	X(PISP_COMP2_GRBG)    \
-	X(PISP_COMP2_GBRG)    \
-	X(PISP_COMP2_BGGR)    \
-	X(PISP_COMP2_MONO)
+	X(RGGB_PISP_COMP1)    \
+	X(GRBG_PISP_COMP1)    \
+	X(GBRG_PISP_COMP1)    \
+	X(BGGR_PISP_COMP1)    \
+	X(MONO_PISP_COMP1)    \
+	X(RGGB_PISP_COMP2)    \
+	X(GRBG_PISP_COMP2)    \
+	X(GBRG_PISP_COMP2)    \
+	X(BGGR_PISP_COMP2)    \
+	X(MONO_PISP_COMP2)
 
 enum class FormatId {
 #define X(name) name,

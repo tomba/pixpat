@@ -61,9 +61,9 @@ def interleave(even, odd):
 @pytest.mark.parametrize(
     'packed, unpacked',
     [
-        ('PISP_COMP1_MONO', 'Y16'),
-        ('PISP_COMP1_RGGB', 'SRGGB16'),
-        ('PISP_COMP1_GBRG', 'SGBRG16'),
+        ('MONO_PISP_COMP1', 'Y16'),
+        ('RGGB_PISP_COMP1', 'SRGGB16'),
+        ('GBRG_PISP_COMP1', 'SGBRG16'),
     ],
 )
 def test_comp1_reference_words(packed, unpacked, even, odd):
@@ -303,7 +303,7 @@ def test_source_width_need_not_fill_a_block(comp):
         assert part[y * w * 2 : (y + 1) * w * 2] == full[y * stride * 2 :][: w * 2]
 
 
-@pytest.mark.parametrize('fmt', ['PISP_COMP1_RGGB', 'PISP_COMP2_BGGR', 'PISP_COMP1_MONO'])
+@pytest.mark.parametrize('fmt', ['RGGB_PISP_COMP1', 'PISP_COMP2_BGGR', 'PISP_COMP1_MONO'])
 def test_destination_width_must_fill_blocks(fmt):
     w, h = 12, 2
     with pytest.raises(pixpat.PixpatError):
