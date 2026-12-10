@@ -26,6 +26,42 @@ template <typename Sink>
 concept SplitsRowParity =
 	requires { Sink::split_row_parity; } && Sink::split_row_parity;
 
+// A source that decodes a whole row at a time provides
+// `read_row(buf, y, W, H, out)`, which writes the W pixels of row y to
+// `out`, instead of `read`. It is for formats where one pixel cannot
+// be read on its own for a fair price: samples coded in blocks, a
+// demosaic that reads each sample from several pixels. Such a source
+// is never fused into a Converter. The normalized line of the cold
+// path is the line it decodes into, so the conversions from it all
+// take that path.
+template <typename Source>
+concept RowSource = requires { &Source::read_row; };
+
+namespace detail
+{
+// coeffs_for() as the conversions call it, from Converter::run() and
+// from run_norm(). gcc and clang want opposite things here, so whether
+// it is inlined is pinned per compiler.
+//
+// clang has to inline it: the Converter loops are compiled against the
+// constant coefficient sets, and out of line they lose that (Y8 ->
+// BGR888 at 0.26x with clang-21).
+//
+// gcc must not: with all the coefficients live next to a pixel loop it
+// runs out of registers and reloads some for every pixel (YUV420 ->
+// BGR888 and NV12 -> XRGB8888 at 0.8x with gcc-15). Left alone, gcc
+// inlines it or not by how much code the unit holds, so adding or
+// removing formats flips the speed of conversions that have nothing to
+// do with them.
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::noinline]]
+#endif
+inline ColorCoeffs convert_coeffs(ColorSpec spec) noexcept
+{
+	return coeffs_for(spec);
+}
+} // namespace detail
+
 template <typename Source, typename Sink>
 struct Converter {
 	using Xfm = ColorXfm<typename Source::Pixel, typename Sink::Pixel>;
@@ -60,7 +96,7 @@ struct Converter {
 	                size_t by_start, size_t by_end,
 	                ColorSpec spec) noexcept
 	{
-		const ColorCoeffs c = coeffs_for(spec);
+		const ColorCoeffs c = detail::convert_coeffs(spec);
 		if constexpr (SplitsRowParity<Sink>) {
 			for (size_t by = by_start; by < by_end; by += bh) {
 				if ((by & 1) == 0)

@@ -81,10 +81,11 @@ static PatternId lookup_pattern(const char* name) noexcept
 	return PatternId::Unknown;
 }
 
-// Per-source: fill `bh` rows of normalized pixels by calling Src::read.
-// Address is taken in s_format_info[] for every readable format. When
-// no format is readable (convert disabled) no specialization is
-// instantiated, so this template emits no code.
+// Per-source: fill `bh` rows of normalized pixels by calling Src::read,
+// or Src::read_row for a RowSource. Address is taken in s_format_info[]
+// for every readable format. When no format is readable (convert
+// disabled) no specialization is instantiated, so this template emits
+// no code.
 template <typename Src>
 static void unpack_to_norm(uint8_t* norm, const pixpat_buffer* src,
                            size_t by, size_t bh, size_t W) noexcept
@@ -93,9 +94,14 @@ static void unpack_to_norm(uint8_t* norm, const pixpat_buffer* src,
 	auto sb = make_buffer<typename Src::Layout>(src);
 	auto* dst = reinterpret_cast<P*>(norm);
 	const size_t H = src->height;
-	for (size_t dy = 0; dy < bh; ++dy)
-		for (size_t x = 0; x < W; ++x)
-			dst[dy * W + x] = Src::read(sb, x, by + dy, W, H);
+	if constexpr (RowSource<Src>) {
+		for (size_t dy = 0; dy < bh; ++dy)
+			Src::read_row(sb, by + dy, W, H, dst + dy * W);
+	} else {
+		for (size_t dy = 0; dy < bh; ++dy)
+			for (size_t x = 0; x < W; ++x)
+				dst[dy * W + x] = Src::read(sb, x, by + dy, W, H);
+	}
 }
 
 // One row for a SplitsRowParity sink, parity as a constant (`db` by

@@ -541,6 +541,14 @@ single pivot, the format OpenCV, Qt, and framebuffers all use. Each
 pivot covers itself as both source and destination, paired with
 every other format.
 
+A **row source** is the exception. The Bayer formats and the
+MIPI-packed grayscale ones are not read a pixel at a time: a demosaic
+reads every sample from several pixels, and a packed group holds
+several samples. Their sources decode a whole row instead, each
+sample once, into the normalized line the cold path already has. A
+conversion from such a format therefore always takes the cold path,
+also into a hot pivot, and no fused loop is built for it.
+
 **Cold path.** Every other source/sink pair walks each row group
 through the per-thread normalized line buffer:
 
@@ -584,8 +592,15 @@ format reuses one of these template shapes, plus its own `Layout`:
 - **Gray MIPI-packed** — `Y10P`, `Y12P`.
 - **Bayer** — phase-aware R/G/B selection. Reads use a 3×3 bilinear
   demosaic; edges clamp.
-- **Bayer MIPI-packed** — the 10P / 12P byte layout, hand-rolled
-  because the bit packing doesn't fit `Plane<Storage, Comp...>`.
+- **Bayer MIPI-packed** — the 10P / 12P byte layout, which doesn't
+  fit `Plane<Storage, Comp...>`.
+
+How the samples of a raw format are stored is a *sample codec*, a
+small struct that decodes and encodes one block of a row: one sample
+of a `Plane` for the unpacked Bayer formats, a CSI-2 group for the
+MIPI-packed ones. One Bayer source serves every codec, and so does
+one sink for the packed Bayer and one source / sink pair for the
+packed grayscale formats.
 
 Adding a new format usually means one of: writing a new `Layout` and
 reusing one of these templates verbatim; adding a new layout shape to

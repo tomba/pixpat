@@ -19,15 +19,23 @@
 //
 // Sampled coordinates are clamped to the image bounds.
 //
-// The Layout shape is the same as a Y-only single-plane format
-// (storage carries one component plus optional X padding); the
-// BayerOrder is a separate template parameter on the Source / Sink.
+// How the samples are stored is a sample codec (io/codec.h): a
+// PlaneCodec for the unpacked formats, whose Layout is that of a
+// Y-only single-plane format (one component plus optional X padding),
+// and a codec of its own for a format whose bits don't fit
+// `Plane<Storage, Comp...>`. The Layout of the latter is a placeholder
+// (the unpacked 8-bit shape, so the dispatch plumbing is uniform);
+// bytes_per_pixel from its Plane is unused.
+//
+// The BayerOrder is a separate template parameter on the Source /
+// Sink.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
 #include "../layout.h"
-#include "csi2.h"
+#include "codec.h"
 #include "detail.h"
 
 namespace pixpat
@@ -64,9 +72,61 @@ constexpr size_t clamp_coord(int v, size_t max_excl) noexcept
 		return max_excl - 1;
 	return size_t(v);
 }
+
+// Demosaic `n` pixels of a row whose even columns carry `Even` and
+// whose odd columns carry `Odd`, starting on an even column. `top`,
+// `mid` and `bot` point at the samples of the first of them, in the
+// rows above, at and below; the sample before and the one after the
+// run are there too.
+//
+// Out of line: the four kinds of row there are (RG, GR, GB, BG) serve
+// every Bayer format, whatever its order and its codec.
+template <C Even, C Odd>
+[[gnu::noinline]] void bayer_demosaic_row(const uint16_t* top,
+                                          const uint16_t* mid,
+                                          const uint16_t* bot, size_t n,
+                                          RGB16* out) noexcept
+{
+	static_assert((Even == C::G) != (Odd == C::G));
+
+	for (size_t i = 0; i < n; ++i) {
+		const bool x_even = (i & 1) == 0;
+		const C self = x_even ? Even : Odd;
+		const uint16_t s = mid[i];
+
+		uint16_t r = 0, g = 0, b = 0;
+
+		if (self == C::G) {
+			const C h_color = x_even ? Odd : Even;
+			const uint16_t h_avg = uint16_t(
+				(uint32_t(mid[i - 1]) + mid[i + 1] + 1u) >> 1);
+			const uint16_t v_avg = uint16_t(
+				(uint32_t(top[i]) + bot[i] + 1u) >> 1);
+			g = s;
+			if (h_color == C::R) { r = h_avg; b = v_avg; }
+			else                 { b = h_avg; r = v_avg; }
+		} else {
+			const uint16_t g_avg = uint16_t(
+				(uint32_t(top[i]) + bot[i]
+				 + mid[i - 1] + mid[i + 1] + 2u) >> 2);
+			const uint16_t o_avg = uint16_t(
+				(uint32_t(top[i - 1]) + top[i + 1]
+				 + bot[i - 1] + bot[i + 1] + 2u) >> 2);
+			g = g_avg;
+			if (self == C::R) { r = s;     b = o_avg; }
+			else              { b = s;     r = o_avg; }
+		}
+
+		out[i] = RGB16{ r, g, b, uint16_t(0) };
+	}
+}
 } // namespace detail
 
-template <typename L, BayerOrder Order>
+// The source decodes a row at a time (RowSource, pipeline.h): the
+// three sample rows a row is demosaiced from are decoded into lines,
+// a block once for all of its samples, and the demosaic runs over the
+// lines.
+template <typename L, BayerOrder Order, typename Codec>
 struct BayerSource {
 	using Layout = L;
 	using Pixel  = RGB16;
@@ -74,62 +134,58 @@ struct BayerSource {
 	static_assert(L::kind == ColorKind::RGB);
 	static_assert(L::num_planes == 1);
 
-	using P = typename L::template plane<0>;
-	static constexpr size_t y_idx = P::template find_pos<C::Y>();
-	static_assert(y_idx < P::num_comps);
+	static constexpr size_t block_px = Codec::block_px;
 
-	static uint16_t read_sample(const Buffer<1>& buf, size_t x, size_t y) noexcept
+	// A chunk starts on a block and on an even column.
+	static constexpr size_t chunk_px = detail::codec_chunk_px;
+	static_assert(chunk_px % 2 == 0);
+
+	template <bool x_even, bool y_even>
+	static constexpr C pick = detail::bayer_pick(Order, x_even, y_even);
+
+	// W need not fill the last block, but the row holds it whole.
+	static void read_row(const Buffer<1>& buf, size_t y, size_t W, size_t H,
+	                     RGB16* out) noexcept
 	{
-		const uint8_t* p = buf.data[0] + y * buf.stride[0]
-		                   + x * P::bytes_per_pixel;
-		const auto vals = P::unpack(detail::load_word<P>(p));
-		return detail::decode_norm(P::comps[y_idx].bits, vals[y_idx]);
-	}
+		const uint8_t* const rows[3] = {
+			buf.data[0] + detail::clamp_coord(int(y) - 1, H) * buf.stride[0],
+			buf.data[0] + y * buf.stride[0],
+			buf.data[0] + detail::clamp_coord(int(y) + 1, H) * buf.stride[0],
+		};
 
-	static RGB16 read(const Buffer<1>& buf, size_t x, size_t y,
-	                  size_t W, size_t H) noexcept
-	{
-		const bool x_even = (x & 1) == 0;
-		const bool y_even = (y & 1) == 0;
-		const C self = detail::bayer_pick(Order, x_even, y_even);
+		for (size_t x = 0; x < W; x += chunk_px) {
+			const size_t n = std::min(chunk_px, W - x);
 
-		const size_t xL = detail::clamp_coord(int(x) - 1, W);
-		const size_t xR = detail::clamp_coord(int(x) + 1, W);
-		const size_t yT = detail::clamp_coord(int(y) - 1, H);
-		const size_t yB = detail::clamp_coord(int(y) + 1, H);
+			// The blocks that hold columns x - 1 to x + n, as far
+			// as the image has them. A line holds their samples
+			// from index 1 on; `col` is the index of column x.
+			const size_t b0 = (x ? x - 1 : 0) / block_px;
+			const size_t b1 = std::min(x + n, W - 1) / block_px;
+			const size_t col = 1 + x - b0 * block_px;
 
-		const uint16_t s = read_sample(buf, x, y);
+			uint16_t lines[3][chunk_px + 2 * block_px + 2];
+			for (size_t r = 0; r < 3; ++r) {
+				uint16_t* line = lines[r];
+				detail::decode_blocks<Codec>(
+					rows[r] + b0 * Codec::block_bytes,
+					b1 - b0 + 1, line + 1);
 
-		uint16_t r = 0, g = 0, b = 0;
+				// Clamp at the image edges.
+				if (x == 0)
+					line[col - 1] = line[col];
+				if (x + n == W)
+					line[col + n] = line[col + n - 1];
+			}
 
-		if (self == C::G) {
-			const C h_color = detail::bayer_pick(Order, !x_even, y_even);
-			const uint16_t h_avg = uint16_t(
-				(uint32_t(read_sample(buf, xL, y))
-				 + read_sample(buf, xR, y) + 1u) >> 1);
-			const uint16_t v_avg = uint16_t(
-				(uint32_t(read_sample(buf, x, yT))
-				 + read_sample(buf, x, yB) + 1u) >> 1);
-			g = s;
-			if (h_color == C::R) { r = h_avg; b = v_avg; }
-			else                 { b = h_avg; r = v_avg; }
-		} else {
-			const uint16_t g_avg = uint16_t(
-				(uint32_t(read_sample(buf, x,  yT))
-				 + read_sample(buf, x,  yB)
-				 + read_sample(buf, xL, y)
-				 + read_sample(buf, xR, y) + 2u) >> 2);
-			const uint16_t o_avg = uint16_t(
-				(uint32_t(read_sample(buf, xL, yT))
-				 + read_sample(buf, xR, yT)
-				 + read_sample(buf, xL, yB)
-				 + read_sample(buf, xR, yB) + 2u) >> 2);
-			g = g_avg;
-			if (self == C::R) { r = s;     b = o_avg; }
-			else              { b = s;     r = o_avg; }
+			if ((y & 1) == 0)
+				detail::bayer_demosaic_row<pick<true, true>, pick<false, true> >(
+					lines[0] + col, lines[1] + col,
+					lines[2] + col, n, out + x);
+			else
+				detail::bayer_demosaic_row<pick<true, false>, pick<false, false> >(
+					lines[0] + col, lines[1] + col,
+					lines[2] + col, n, out + x);
 		}
-
-		return RGB16{ r, g, b, uint16_t(0) };
 	}
 };
 
@@ -170,154 +226,43 @@ struct BayerSink {
 	}
 };
 
-// Aliases so X-macro can register without nested template-template params.
-template <typename L> using BayerSource_RGGB = BayerSource<L, BayerOrder::RGGB>;
-template <typename L> using BayerSource_BGGR = BayerSource<L, BayerOrder::BGGR>;
-template <typename L> using BayerSource_GRBG = BayerSource<L, BayerOrder::GRBG>;
-template <typename L> using BayerSource_GBRG = BayerSource<L, BayerOrder::GBRG>;
-
-template <typename L> using BayerSink_RGGB = BayerSink<L, BayerOrder::RGGB>;
-template <typename L> using BayerSink_BGGR = BayerSink<L, BayerOrder::BGGR>;
-template <typename L> using BayerSink_GRBG = BayerSink<L, BayerOrder::GRBG>;
-template <typename L> using BayerSink_GBRG = BayerSink<L, BayerOrder::GBRG>;
-
-// MIPI CSI-2 packed Bayer. The bit layout doesn't fit
-// `Plane<Storage, Comp...>` because each pixel's bits span two
-// non-contiguous bytes, so we use the shared CSI-2 helper (io/csi2.h)
-// to (un)pack samples.
-//
-// The Layout slot is a placeholder (matches the unpacked Bayer of the
-// same bit-depth so the user-facing API can pick the right buffer
-// shape); bytes_per_pixel from the Plane is unused.
-template <typename L, BayerOrder Order, size_t BitDepth>
-struct BayerPackedSource {
-	using Layout = L;
-	using Pixel  = RGB16;
-
-	static_assert(L::kind == ColorKind::RGB);
-	static_assert(L::num_planes == 1);
-	static_assert(BitDepth == 10 || BitDepth == 12);
-
-	using Traits = detail::csi2::packed_traits<BitDepth>;
-	static constexpr size_t ppg = Traits::ppg;
-	static constexpr size_t bpg = Traits::bpg;
-
-	static uint16_t read_sample(const Buffer<1>& buf, size_t x, size_t y) noexcept
-	{
-		const uint8_t* src = buf.data[0] + y * buf.stride[0]
-		                     + (x / ppg) * bpg;
-		const uint16_t val = detail::csi2::unpack_sample<BitDepth>(src, x % ppg);
-		return detail::decode_norm(BitDepth, val);
-	}
-
-	static RGB16 read(const Buffer<1>& buf, size_t x, size_t y,
-	                  size_t W, size_t H) noexcept
-	{
-		const bool x_even = (x & 1) == 0;
-		const bool y_even = (y & 1) == 0;
-		const C self = detail::bayer_pick(Order, x_even, y_even);
-
-		const size_t xL = detail::clamp_coord(int(x) - 1, W);
-		const size_t xR = detail::clamp_coord(int(x) + 1, W);
-		const size_t yT = detail::clamp_coord(int(y) - 1, H);
-		const size_t yB = detail::clamp_coord(int(y) + 1, H);
-
-		const uint16_t s = read_sample(buf, x, y);
-
-		uint16_t r = 0, g = 0, b = 0;
-
-		if (self == C::G) {
-			const C h_color = detail::bayer_pick(Order, !x_even, y_even);
-			const uint16_t h_avg = uint16_t(
-				(uint32_t(read_sample(buf, xL, y))
-				 + read_sample(buf, xR, y) + 1u) >> 1);
-			const uint16_t v_avg = uint16_t(
-				(uint32_t(read_sample(buf, x, yT))
-				 + read_sample(buf, x, yB) + 1u) >> 1);
-			g = s;
-			if (h_color == C::R) { r = h_avg; b = v_avg; }
-			else                 { b = h_avg; r = v_avg; }
-		} else {
-			const uint16_t g_avg = uint16_t(
-				(uint32_t(read_sample(buf, x,  yT))
-				 + read_sample(buf, x,  yB)
-				 + read_sample(buf, xL, y)
-				 + read_sample(buf, xR, y) + 2u) >> 2);
-			const uint16_t o_avg = uint16_t(
-				(uint32_t(read_sample(buf, xL, yT))
-				 + read_sample(buf, xR, yT)
-				 + read_sample(buf, xL, yB)
-				 + read_sample(buf, xR, yB) + 2u) >> 2);
-			g = g_avg;
-			if (self == C::R) { r = s;     b = o_avg; }
-			else              { b = s;     r = o_avg; }
-		}
-
-		return RGB16{ r, g, b, uint16_t(0) };
-	}
-};
-
-template <typename L, BayerOrder Order, size_t BitDepth>
+// The sink of a format whose samples go through a sample codec of its
+// own, a block at a time.
+template <typename L, BayerOrder Order, typename Codec>
 struct BayerPackedSink {
 	using Layout = L;
 	using Pixel  = RGB16;
 
 	static_assert(L::kind == ColorKind::RGB);
 	static_assert(L::num_planes == 1);
-	static_assert(BitDepth == 10 || BitDepth == 12);
-
-	using Traits = detail::csi2::packed_traits<BitDepth>;
-	static constexpr size_t ppg = Traits::ppg;
-	static constexpr size_t bpg = Traits::bpg;
 
 	static constexpr size_t block_h = 1;
-	static constexpr size_t block_w = ppg;
+	static constexpr size_t block_w = Codec::block_px;
 
 	// Which colour a pixel carries flips between even and odd rows, and
 	// the pick has to be a compile-time constant for the group to
 	// compile down to plain byte moves. The row loops dispatch on the
 	// parity once per row (SplitsRowParity, pipeline.h); bx is a
-	// multiple of ppg, so pixel i's column parity is i & 1.
+	// multiple of block_w, so pixel i's column parity is i & 1.
 	static constexpr bool split_row_parity = true;
 
 	template <bool y_even>
 	static void write_block_parity(Buffer<1>& buf, size_t bx, size_t by,
-	                               const RGB16 (&block)[1][ppg]) noexcept
+	                               const RGB16 (&block)[1][block_w]) noexcept
 	{
-		static_assert(ppg % 2 == 0);
-		std::array<uint16_t, ppg> vals{};
-		for (size_t i = 0; i < ppg; ++i) {
+		static_assert(block_w % 2 == 0);
+		std::array<uint16_t, block_w> vals{};
+		for (size_t i = 0; i < block_w; ++i) {
 			const C pick = detail::bayer_pick(
 				Order, (i & 1) == 0, y_even);
-			const uint16_t norm =
-				pick == C::R ? block[0][i].r
-				: pick == C::G ? block[0][i].g
-				: block[0][i].b;
-			vals[i] = uint16_t(norm >> (16 - BitDepth));
+			vals[i] = pick == C::R ? block[0][i].r
+			          : pick == C::G ? block[0][i].g
+			          : block[0][i].b;
 		}
 
-		uint8_t* dst = buf.data[0] + by * buf.stride[0]
-		               + (bx / ppg) * bpg;
-		detail::csi2::pack_group<BitDepth>(dst, vals);
+		Codec::encode(buf.data[0] + by * buf.stride[0]
+		              + (bx / block_w) * Codec::block_bytes, vals);
 	}
 };
-
-template <typename L> using BayerPackedSource_RGGB10 = BayerPackedSource<L, BayerOrder::RGGB, 10>;
-template <typename L> using BayerPackedSource_BGGR10 = BayerPackedSource<L, BayerOrder::BGGR, 10>;
-template <typename L> using BayerPackedSource_GRBG10 = BayerPackedSource<L, BayerOrder::GRBG, 10>;
-template <typename L> using BayerPackedSource_GBRG10 = BayerPackedSource<L, BayerOrder::GBRG, 10>;
-template <typename L> using BayerPackedSource_RGGB12 = BayerPackedSource<L, BayerOrder::RGGB, 12>;
-template <typename L> using BayerPackedSource_BGGR12 = BayerPackedSource<L, BayerOrder::BGGR, 12>;
-template <typename L> using BayerPackedSource_GRBG12 = BayerPackedSource<L, BayerOrder::GRBG, 12>;
-template <typename L> using BayerPackedSource_GBRG12 = BayerPackedSource<L, BayerOrder::GBRG, 12>;
-
-template <typename L> using BayerPackedSink_RGGB10 = BayerPackedSink<L, BayerOrder::RGGB, 10>;
-template <typename L> using BayerPackedSink_BGGR10 = BayerPackedSink<L, BayerOrder::BGGR, 10>;
-template <typename L> using BayerPackedSink_GRBG10 = BayerPackedSink<L, BayerOrder::GRBG, 10>;
-template <typename L> using BayerPackedSink_GBRG10 = BayerPackedSink<L, BayerOrder::GBRG, 10>;
-template <typename L> using BayerPackedSink_RGGB12 = BayerPackedSink<L, BayerOrder::RGGB, 12>;
-template <typename L> using BayerPackedSink_BGGR12 = BayerPackedSink<L, BayerOrder::BGGR, 12>;
-template <typename L> using BayerPackedSink_GRBG12 = BayerPackedSink<L, BayerOrder::GRBG, 12>;
-template <typename L> using BayerPackedSink_GBRG12 = BayerPackedSink<L, BayerOrder::GBRG, 12>;
 
 } // namespace pixpat

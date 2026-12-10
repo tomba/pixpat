@@ -67,8 +67,8 @@ static void run_norm(FormatId src_id, FormatId dst_id,
 	// Every other case needs no pass.
 	const bool cross = si.kind != di.kind;
 	const bool reencode = !cross && si.kind == ColorKind::YUV && src_spec != dst_spec;
-	const ColorCoeffs c =
-		coeffs_for(si.kind == ColorKind::YUV ? src_spec : dst_spec);
+	const ColorCoeffs c = detail::convert_coeffs(
+		si.kind == ColorKind::YUV ? src_spec : dst_spec);
 	const ReencodeCoeffs rc = reencode_coeffs_for(src_spec, dst_spec);
 
 	for (size_t by = by_start; by < by_end; by += bh) {
@@ -120,9 +120,11 @@ static void dispatch_dst_convert(FormatId dst_id,
 	throw invalid_argument("destination format not enabled in this build");
 }
 
-// Per-Snk dispatch: mirror of dispatch_dst_convert.
+// Per-Snk dispatch: mirror of dispatch_dst_convert. A RowSource has no
+// fused form (pipeline.h): its case returns false, and the conversion
+// takes the cold path.
 template <typename Snk>
-static void dispatch_src_convert(FormatId src_id,
+static bool dispatch_src_convert(FormatId src_id,
                                  const pixpat_buffer* src, const pixpat_buffer* dst,
                                  size_t W, size_t H,
                                  size_t by_start, size_t by_end,
@@ -130,13 +132,17 @@ static void dispatch_src_convert(FormatId src_id,
 {
 	switch (src_id) {
 #define CAPS(name) s_format_caps[size_t(FormatId::name)]
-#define X(name)                                                          \
-	case FormatId::name:                                             \
-		if constexpr (CAPS(name).readable) {                     \
-			run_convert_impl<formats::name::Source, Snk>(    \
-				src, dst, W, H, by_start, by_end, spec); \
-			return;                                          \
-		}                                                        \
+#define X(name)                                                                  \
+	case FormatId::name:                                                     \
+		if constexpr (CAPS(name).readable) {                             \
+			if constexpr (RowSource<formats::name::Source>) {        \
+				return false;                                    \
+			} else {                                                 \
+				run_convert_impl<formats::name::Source, Snk>(    \
+					src, dst, W, H, by_start, by_end, spec); \
+				return true;                                     \
+			}                                                        \
+		}                                                                \
 		break;
 	PIXPAT_FORMAT_LIST(X)
 #undef X
@@ -150,7 +156,9 @@ static void dispatch_src_convert(FormatId src_id,
 // Hot-pivot probes. The wrapper has to be a template so that the
 // discarded `if constexpr` branch is not instantiated — otherwise
 // dispatch_dst_convert<formats::X::Source> would be instantiated for
-// every catalog format, not just hot pivots.
+// every catalog format, not just hot pivots. A probe that returns
+// false leaves the conversion to the cold path; a RowSource named as
+// a hot pivot is not fused as a source either.
 template <bool HotSrc, FormatId Id, typename Source>
 static bool try_hot_src(FormatId src_id, FormatId dst_id,
                         const pixpat_buffer* src, const pixpat_buffer* dst,
@@ -158,7 +166,7 @@ static bool try_hot_src(FormatId src_id, FormatId dst_id,
                         size_t by_start, size_t by_end,
                         ColorSpec spec)
 {
-	if constexpr (HotSrc) {
+	if constexpr (HotSrc && !RowSource<Source>) {
 		if (src_id == Id) {
 			dispatch_dst_convert<Source>(
 				dst_id, src, dst, W, H, by_start, by_end, spec);
@@ -176,11 +184,9 @@ static bool try_hot_dst(FormatId src_id, FormatId dst_id,
                         ColorSpec spec)
 {
 	if constexpr (HotDst) {
-		if (dst_id == Id) {
-			dispatch_src_convert<Sink>(
+		if (dst_id == Id)
+			return dispatch_src_convert<Sink>(
 				src_id, src, dst, W, H, by_start, by_end, spec);
-			return true;
-		}
 	}
 	return false;
 }

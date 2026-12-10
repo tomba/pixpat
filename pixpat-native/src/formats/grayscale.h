@@ -7,6 +7,7 @@
 // samples in 32 bits.
 
 #include "../layout.h"
+#include "../io/csi2.h"
 #include "../io/gray.h"
 #include "../io/gray_packed.h"
 #include "../io/mono_rgb.h"
@@ -54,8 +55,8 @@ struct XYYY2101010 : Layout<ColorKind::YUV, 1, 1,
 };
 
 // MIPI CSI-2 packed grayscale (Y10P / Y12P). The Layout doesn't capture
-// the packed bit layout — GrayPackedSource/Sink delegate to the shared
-// CSI-2 helper (io/csi2.h). uint8_t plane shape is a placeholder so
+// the packed bit layout — GrayPackedSource/Sink take it as the CSI-2
+// sample codec (io/csi2.h). uint8_t plane shape is a placeholder so
 // dispatch plumbing is uniform (mirrors bayer_detail::Bayer10P/12P).
 namespace gray_csi2_detail
 {
@@ -66,13 +67,13 @@ using Gray12P = Layout<ColorKind::YUV, 1, 1,
 } // namespace gray_csi2_detail
 
 struct Y10P : gray_csi2_detail::Gray10P {
-	using Source = GrayPackedSource<Y10P, 10>;
-	using Sink   = GrayPackedSink<Y10P, 10>;
+	using Source = GrayPackedSource<Y10P, Csi2Codec<10> >;
+	using Sink   = GrayPackedSink<Y10P, Csi2Codec<10> >;
 };
 
 struct Y12P : gray_csi2_detail::Gray12P {
-	using Source = GrayPackedSource<Y12P, 12>;
-	using Sink   = GrayPackedSink<Y12P, 12>;
+	using Source = GrayPackedSource<Y12P, Csi2Codec<12> >;
+	using Sink   = GrayPackedSink<Y12P, Csi2Codec<12> >;
 };
 
 } // namespace pixpat::formats
