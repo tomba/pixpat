@@ -11,3 +11,4 @@
 #include "formats/yuv_packed.h"
 #include "formats/grayscale.h"
 #include "formats/bayer.h"
+#include "formats/pisp.h"

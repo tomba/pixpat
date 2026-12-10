@@ -165,7 +165,8 @@ class Buffer:
             chroma-subsampled YUV formats it must be a multiple of the
             horizontal subsampling factor (e.g. 2 for ``NV12``), and
             packed formats add a further multiple from their
-            pixel-group size (e.g. 6 for ``P030``, 4 for ``SBGGR10P``).
+            pixel-group size (e.g. 6 for ``P030``, 4 for ``SBGGR10P``,
+            8 for the ``PISP_COMP`` formats).
         height: Image height in pixels. For vertically-subsampled
             formats (e.g. ``NV12``, ``YUV420``) it must be a multiple
             of the vertical subsampling factor.

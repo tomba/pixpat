@@ -82,6 +82,12 @@ a `pixpat_draw_pattern` target, a `pixpat_convert` source, and a
 - **Bayer unpacked** — `SRGGB` / `SBGGR` / `SGRBG` / `SGBRG` at
   8 / 10 / 12 / 16 bit. Reads use a bilinear demosaic.
 - **Bayer MIPI-packed** — the same four phases at 10P / 12P.
+- **PiSP compressed raw** — the Raspberry Pi 8 bit per pixel formats,
+  under their V4L2 names: `PISP_COMP1_` and `PISP_COMP2_` followed by
+  `RGGB` / `GRBG` / `GBRG` / `BGGR` / `MONO`. `COMP1` is the lossy
+  delta coding of compression mode 1 and `COMP2` the companding of
+  mode 2. A row is coded in blocks of 8 pixels. The black-level offset
+  is not modelled.
 
 ### Format names and byte order
 
@@ -542,9 +548,9 @@ pivot covers itself as both source and destination, paired with
 every other format.
 
 A **row source** is the exception. The Bayer formats and the
-MIPI-packed grayscale ones are not read a pixel at a time: a demosaic
-reads every sample from several pixels, and a packed group holds
-several samples. Their sources decode a whole row instead, each
+block-coded grayscale ones (MIPI-packed, PiSP) are not read a pixel
+at a time: a demosaic reads every sample from several pixels, and a
+coded block holds several samples. Their sources decode a whole row instead, each
 sample once, into the normalized line the cold path already has. A
 conversion from such a format therefore always takes the cold path,
 also into a hot pivot, and no fused loop is built for it.
@@ -589,18 +595,19 @@ format reuses one of these template shapes, plus its own `Layout`:
 - **Mono RGB** — RGB counterpart of Gray (`R8`); G=B=R synthesized on
   read.
 - **Multi-pixel gray** — `XYYY2101010`.
-- **Gray MIPI-packed** — `Y10P`, `Y12P`.
+- **Gray block-coded** — `Y10P`, `Y12P`, PiSP mono.
 - **Bayer** — phase-aware R/G/B selection. Reads use a 3×3 bilinear
   demosaic; edges clamp.
-- **Bayer MIPI-packed** — the 10P / 12P byte layout, which doesn't
-  fit `Plane<Storage, Comp...>`.
+- **Bayer block-coded** — the MIPI 10P / 12P byte layout and the
+  PiSP compressed bitstream, neither of which fits
+  `Plane<Storage, Comp...>`.
 
 How the samples of a raw format are stored is a *sample codec*, a
 small struct that decodes and encodes one block of a row: one sample
 of a `Plane` for the unpacked Bayer formats, a CSI-2 group for the
-MIPI-packed ones. One Bayer source serves every codec, and so does
-one sink for the packed Bayer and one source / sink pair for the
-packed grayscale formats.
+MIPI-packed ones, 8 pixels for PiSP. One Bayer source serves every
+codec, and so does one sink for the block-coded Bayer and one source
+/ sink pair for the block-coded grayscale formats.
 
 Adding a new format usually means one of: writing a new `Layout` and
 reusing one of these templates verbatim; adding a new layout shape to

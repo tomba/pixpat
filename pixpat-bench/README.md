@@ -123,7 +123,9 @@ nothing. The families are the library's
 own Source/Sink template pairs, transcribed in `formats.py`
 (`FAMILIES`): `rgb`, `yuv444`, `yuv422`, `semiplanar`,
 `semiplanar-mp`, `planar`, `planar-mp`, `gray`, `gray-mp`,
-`gray-csi2`, `mono-rgb`, `bayer`, `bayer-csi2`. Groups overlap on
+`gray-csi2`, `mono-rgb`, `bayer`, `bayer-csi2`, `bayer-pisp`,
+`gray-pisp` (the `-csi2` and `-pisp` ones share their templates and
+differ in the sample codec). Groups overlap on
 purpose — one per axis — so a change to one family's read or write
 loop shows on that axis whatever is on the other side. The curated
 list puts BGR888 on one side of most rows, so `src=rgb` and `dst=rgb`
