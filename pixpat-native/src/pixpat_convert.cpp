@@ -23,7 +23,21 @@
 namespace pixpat
 {
 
+// The fused conversion of one source and one sink.
+//
+// gcc is told to inline everything under it. It inlines by a budget
+// for the whole unit, and this unit is past that: left alone, some of
+// the Source::read and Sink::write_block calls stay calls, one per
+// pixel (BGR888 -> R8 at 0.13x of the inlined loop with gcc-15), and
+// which ones do changes with the formats in the build, so adding a
+// format slows down conversions it has no part in. The attribute is
+// here and not on Converter::run because the buffer descriptors are
+// locals here: a run() of its own takes them by reference, where the
+// pixel stores could alias them. clang inlines all of this unasked.
 template <typename Src, typename Snk>
+#if defined(__GNUC__) && !defined(__clang__)
+[[gnu::flatten]]
+#endif
 static void run_convert_impl(const pixpat_buffer* src, const pixpat_buffer* dst,
                              size_t W, size_t H,
                              size_t by_start, size_t by_end,
