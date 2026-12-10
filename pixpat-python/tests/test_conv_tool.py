@@ -282,6 +282,18 @@ def test_packed_formats_roundtrip(tmp_path, fmt):
     assert out.read_bytes() == convert(draw(fmt, w, h), fmt, 'BGR888', w, h)
 
 
+def test_format_name_with_underscore(tmp_path):
+    """The format is found in a file name on either side, though the
+    name is split on the '_' the format holds."""
+    fmt = 'XVYU12_16161616'
+    src = tmp_path / f'in_{W}x{H}_{fmt.lower()}.raw'
+    run('smpte', src)
+    assert src.read_bytes() == draw(fmt)
+    out = tmp_path / 'out-bgr888.raw'
+    run(src, out)
+    assert out.read_bytes() == convert(draw(fmt), fmt, 'BGR888')
+
+
 def test_longer_file_is_accepted(tmp_path):
     src = tmp_path / f'in-{W}x{H}-nv12.raw'
     src.write_bytes(draw('NV12') + b'\xaa' * 100)
@@ -394,6 +406,20 @@ def test_list_patterns(capsys):
         ('x-0x10.raw', (None, None, None, None, None)),
         ('c8-64x32.raw', (64, 32, None, None, None)),
         ('smpte', (None, None, None, None, None)),
+        # A format name with a '_' of its own, next to either separator.
+        ('frame-640x480-XVYU12_16161616.raw', (640, 480, 'XVYU12_16161616', None, None)),
+        (
+            'frame_640x480_xvyu12_16161616_bt709_limited.raw.gz',
+            (640, 480, 'XVYU12_16161616', 'bt709', 'limited'),
+        ),
+        ('xvyu12_16161616', (None, None, 'XVYU12_16161616', None, None)),
+        # It has to be written whole: with its own '_', and not as a
+        # part of a longer word.
+        ('frame-640x480-xvyu12-16161616.raw', (640, 480, None, None, None)),
+        ('frame-640x480-xvyu12_16161616x.raw', (640, 480, None, None, None)),
+        ('xnv12-640x480.raw', (640, 480, None, None, None)),
+        # The first format wins, and what follows it is still parsed.
+        ('nv12-yuyv-640x480-full.raw', (640, 480, 'NV12', None, 'full')),
     ],
 )
 def test_parse_name_hints(name, expected):

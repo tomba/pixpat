@@ -187,8 +187,10 @@ for stdin, or a pattern name (`smpte`, `kmstest`, ...; see
 `--list-patterns`) as the source, and a raw frame file, a PNG file, or
 `-` for stdout as the destination. Size and formats come from `--size
 WxH`, `--from FMT` and `--to FMT`, or are parsed from the file names
-when omitted, for example `frame-640x480-NV12.raw`. A name may also
-carry `bt601`/`bt709`/`bt2020` and `full`/`limited`, which describe
+when omitted, for example `frame-640x480-NV12.raw`. The name is split
+on `-` and `_`; a format name that holds a `_` itself, such as
+`XVYU12_16161616`, is found as long as it is written whole. A name may
+also carry `bt601`/`bt709`/`bt2020` and `full`/`limited`, which describe
 that file. `--src-rec`, `--src-range`, `--dst-rec` and `--dst-range`
 set the same values. A side with no value takes the other side's
 value, so naming one side keeps the conversion a repack. Naming both

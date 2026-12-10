@@ -30,10 +30,11 @@ _SIZE_RE = re.compile(r'^(\d+)x(\d+)$')
 
 EPILOG = """\
 File names are parsed for a WxH token, a pixel format name, bt601/bt709/bt2020
-and full/limited, split on '-' and '_': frame-640x480-NV12.raw. The size and
-format options override the source name; the destination name must agree with
-them. A pattern source takes its size and format from the destination name when
-not given.
+and full/limited, split on '-' and '_': frame-640x480-NV12.raw. A format name
+that holds a '_' is found as long as it is written whole:
+frame_640x480_XVYU12_16161616.raw. The size and format options override the
+source name; the destination name must agree with them. A pattern source takes
+its size and format from the destination name when not given.
 
 The rec and range tokens of a file name describe that file. --src-rec,
 --src-range, --dst-rec and --dst-range override the tokens of their side. A
@@ -98,11 +99,24 @@ def parse_name_hints(path: str, formats: Collection[str]) -> NameHints:
 
     The basename, without a '.gz' suffix and one more extension, is
     split on '-' and '_'. The first token of each kind wins. Tokens are
-    matched case-insensitively.
+    matched case-insensitively. 'formats' holds the upper-case format
+    names to look for.
     """
     name = os.path.splitext(os.path.basename(path).removesuffix('.gz'))[0]
 
     hints = NameHints()
+
+    # A format name can hold '_' itself (XVYU12_16161616), so the split
+    # would cut it apart. It is looked for in the whole name first, as
+    # written and between separators, and taken out of the name. The
+    # alternatives go longest first, so that a name which starts with
+    # another one is not cut short.
+    if formats:
+        names = '|'.join(re.escape(f) for f in sorted(formats, key=len, reverse=True))
+        if m := re.search(rf'(?<![^-_])(?:{names})(?![^-_])', name, re.IGNORECASE):
+            hints.fmt = m[0].upper()
+            name = name[: m.start()] + name[m.end() :]
+
     for token in re.split(r'[-_]', name):
         low = token.lower()
         if hints.width is None and (m := _SIZE_RE.match(low)) and int(m[1]) and int(m[2]):
@@ -111,8 +125,6 @@ def parse_name_hints(path: str, formats: Collection[str]) -> NameHints:
             hints.rec = low
         elif hints.range is None and low in RANGES:
             hints.range = low
-        elif hints.fmt is None and token.upper() in formats:
-            hints.fmt = token.upper()
     return hints
 
 
